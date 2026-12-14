@@ -23,8 +23,17 @@ function hudSet(text) {
   hudEl.textContent = text;
 }
 stage('boot', { secure: isSecureContext, gpu: !!navigator.gpu });
+// Loading veil (ADR 0027): a full-screen cover with a CSS spinner from boot to scene-ready. While WebKit compiles
+// pipelines no frame is presented and the main thread waits in the rendering update (frames of seconds on a cold
+// shader cache); the spinner is a compositor animation and keeps turning. A shell with its own `#we-veil` element
+// keeps it (the engine only removes it at scene-ready); `?veil=0` shows the scene while it assembles.
+let veil = document.getElementById('we-veil');
+if (!veil && Q.get('veil') !== '0' && document.body) { veil = document.createElement('div'); veil.id = 'we-veil';
+  veil.innerHTML = '<style>@keyframes we-spin{to{transform:rotate(360deg)}}#we-veil{position:fixed;inset:0;z-index:5;background:#05060c;display:flex;align-items:center;justify-content:center;transition:opacity .3s}#we-veil i{width:44px;height:44px;border-radius:50%;border:3px solid rgba(255,255,255,.16);border-top-color:rgba(255,255,255,.75);animation:we-spin 1s linear infinite;will-change:transform}#hud{z-index:6}</style><i></i>';
+  document.body.appendChild(veil); }
+function veilOff() { const v = veil; if (!v) return; veil = null; v.style.opacity = '0'; v.style.pointerEvents = 'none'; setTimeout(() => v.remove(), 350); }
 addEventListener('unhandledrejection', e => stage('unhandledrejection', { error: String(e.reason) }));
-addEventListener('error', e => { const m = String(e.message || e.error); if (m.includes('Using exceptions for control flow')) return; hudSet('ERROR: ' + m);
+addEventListener('error', e => { const m = String(e.message || e.error); if (m.includes('Using exceptions for control flow')) return; veilOff(); hudSet('ERROR: ' + m);
   // where it was thrown (which glue function: a typed-array view over wasm or mapped GPU memory?) + memory state
   stage('page-error', { error: m.slice(0, 500), stack: String((e.error && e.error.stack) || '').slice(0, 1500), file: e.filename, line: e.lineno, col: e.colno, gpu_live_mb: memMb(), raf: rafN });
   post({ error: m, ...env }); });
@@ -44,6 +53,14 @@ let cpuLast = 0;
 // Several rAF callbacks run per frame (the engine's, the texture reaper's tick): they share the frame's timestamp, so
 // counters and CPU time are summed per timestamp and published when the next frame's first callback starts.
 const FC = { draws: 0, passes: 0, dispatches: 0, pipes: 0, pipeMs: 0, last: [0, 0, 0, 0, 0] };
+const PT = []; const SM = new WeakMap(); const SMN = []; const LZ = { declared: 0, built: 0, unbuilt: new Map() };
+// per pipeline: `gpu_ms` = time the GPU process spent on it alone (from the later of its call and the previous
+// pipeline's completion to its own completion); `shaders` = the distinct WGSL modules with their sizes.
+function pipeTrace() { let prev = 0; const r1 = x => Math.round(x * 10) / 10;
+  const list = PT.map(e => { const from = Math.max(prev, e.t); const g = e.done ? Math.max(0, e.done - from) : null; if (e.done) prev = Math.max(prev, e.done);
+    return { k: e.k, label: e.label, t: Math.round(e.t), raf: e.raf, sync_ms: r1(e.sync), gpu_ms: g === null ? null : r1(g), probe_ms: e.probe === null ? null : r1(e.probe), done_t: e.done ? Math.round(e.done) : null, sh: e.sh, wgsl: e.len, depth_only: e.depth_only, samples: e.samples }; });
+  return { n: list.length, declared: LZ.declared, never_built: Object.fromEntries(LZ.unbuilt), sync_ms: r1(PT.reduce((s, e) => s + e.sync, 0)), gpu_ms: r1(list.reduce((s, e) => s + (e.gpu_ms || 0), 0)),
+    modules: SMN.length, wgsl_bytes: SMN.reduce((s, m) => s + m.len, 0), shader_modules: SMN.slice(0, 200), list }; }
 let frameTs = -1, cpuAcc = 0;
 // Frame pipeline (`frame_pipeline` in the report): per frame the rAF timestamp, callback start/end, the last
 // queue.submit and when that submit's GPU work completed (onSubmittedWorkDone). Tells whether the browser
@@ -90,8 +107,36 @@ if (window.GPURenderPassEncoder) {
   GPUCommandEncoder.prototype.beginRenderPass = function (d) { FC.passes++; return brp.call(this, d); };
   for (const k of ['dispatchWorkgroups', 'dispatchWorkgroupsIndirect']) { const o = GPUComputePassEncoder.prototype[k];
     if (o) GPUComputePassEncoder.prototype[k] = function (a, b, c) { FC.dispatches++; return o.call(this, a, b, c); }; }
-  for (const k of ['createRenderPipeline', 'createComputePipeline']) { const o = GPUDevice.prototype[k];
-    if (o) GPUDevice.prototype[k] = function (d) { const t0 = T(); try { return o.call(this, d); } finally { FC.pipes++; FC.pipeMs += T() - t0; } }; }
+  // PT (`pipeline_trace` in the report, ADR 0027): every pipeline built: label, shader sizes, ms inside the call and
+  // when the GPU process had finished it (onSubmittedWorkDone issued right after the call resolves once WebKit's GPU
+  // process has worked through everything sent before it, i.e. the Metal compile of this pipeline; pipelines built
+  // in the same frame resolve together, so `gpu_ms` is exact per frame, not per pipeline).
+  // `?pipeprobe=1` (measurement only): after each build a mapped-at-creation buffer is created and its range taken,
+  // which WebKit answers synchronously from the GPU process, i.e. after the compile: `probe_ms` per pipeline.
+  //
+  // Lazy pipelines (ADR 0027; `?lazypipes=0` turns it off): createRender/ComputePipeline returns a stand-in and the
+  // real pipeline is built at its first setPipeline / getBindGroupLayout. Bevy's plugins create pipelines for
+  // features a scene may never use (atmosphere LUTs, SSAO, environment-map filtering, deferred lighting, unused
+  // variants) and on the web every one of them is compiled before the first frames: on iPhone 11 a cold compile
+  // of the unused ones alone is seconds. A stand-in costs nothing until a pass really binds it.
+  const LAZY = Q.get('lazypipes') !== '0', PROBE = Q.get('pipeprobe') === '1';
+  const fence = dev => { const t0 = T(); try { const b = dev.createBuffer({ size: 4, usage: 4, mappedAtCreation: true }); b.getMappedRange(); b.unmap(); b.destroy(); } catch (x) {} return T() - t0; };
+  for (const k of ['createRenderPipeline', 'createComputePipeline']) { const o = GPUDevice.prototype[k]; if (!o) continue;
+    const build = (dev, d) => { const t0 = T(); try { return o.call(dev, d); } finally { const ms = T() - t0; FC.pipes++; FC.pipeMs += ms;
+      if (PT.length < 400) { const sm = m => (m && m.module && SM.get(m.module)) || null; const v = sm(d.vertex), f = sm(d.fragment), c = sm(d.compute);
+        const e = { k: k === 'createRenderPipeline' ? 'r' : 'c', label: String(d.label || '').slice(0, 80), t: t0, sync: ms, done: 0, raf: rafN, probe: null,
+          sh: [v, f, c].filter(Boolean).map(x => x.id), len: [v, f, c].filter(Boolean).reduce((s, x) => s + x.len, 0),
+          depth_only: !d.fragment && !d.compute, samples: (d.multisample && d.multisample.count) || 1 };
+        if (PROBE) e.probe = fence(dev);
+        PT.push(e); try { dev.queue.onSubmittedWorkDone().then(() => { e.done = T(); }); } catch (x) {} } } };
+    GPUDevice.prototype[k] = function (d) { LZ.declared++;
+      if (!LAZY) { LZ.built++; return build(this, d); }
+      const dev = this, label = String(d.label || ''); let real = null; LZ.unbuilt.set(label, (LZ.unbuilt.get(label) || 0) + 1);
+      return { label, __weReal() { if (!real) { real = build(dev, d); LZ.built++; const n = LZ.unbuilt.get(label) - 1; if (n > 0) LZ.unbuilt.set(label, n); else LZ.unbuilt.delete(label); } return real; },
+        getBindGroupLayout(i) { return this.__weReal().getBindGroupLayout(i); } }; }; }
+  const unlazy = p => (p && p.__weReal) ? p.__weReal() : p;
+  for (const C of [window.GPURenderPassEncoder, window.GPUComputePassEncoder, window.GPURenderBundleEncoder]) { if (!C) continue;
+    const sp = C.prototype.setPipeline; C.prototype.setPipeline = function (p) { return sp.call(this, unlazy(p)); }; }
 }
 // GPU memory (estimate): bytes of live GPUBuffers/GPUTextures. Freed on destroy() or when the JS GC collects the
 // wrapper (wgpu's web backend never calls destroy; FinalizationRegistry sees the collection). `peak` = high-water mark.
@@ -142,7 +187,9 @@ if (window.GPUAdapter) {
       required_limits: Object.fromEntries(Object.entries(lim).filter(([, v]) => v !== undefined)) });
     dev.addEventListener('uncapturederror', e => { if (gpuErrs++ < 12) stage('gpu-error', { error: e.error.message.slice(0, 1500) }); });
     let shN = 0;
-    dev.createShaderModule = desc => { const m = GPUDevice.prototype.createShaderModule.call(dev, desc); const id = shN++;
+    dev.createShaderModule = desc => { const ts = T(); const m = GPUDevice.prototype.createShaderModule.call(dev, desc); const id = shN++;
+      const rec = { id, label: String(desc.label || '').slice(0, 80), len: (desc.code || '').length, t: Math.round(ts), sync_ms: Math.round((T() - ts) * 10) / 10, info_ms: null }; SM.set(m, rec); SMN.push(rec);
+      m.getCompilationInfo().then(() => { rec.info_ms = Math.round(T() - ts); }, () => {});
       m.getCompilationInfo().then(ci => { const errs = ci.messages.filter(x => x.type === 'error'); if (errs.length && gpuErrs++ < 12) {
         const lines = (desc.code || '').split('\n'); const ln = errs[0].lineNum || 0;
         stage('shader-error', { id, label: desc.label || '', msgs: errs.slice(0, 3).map(x => `${x.lineNum}:${x.linePos} ${x.message}`), ctx: lines.slice(Math.max(0, ln - 4), ln + 2).join('\n').slice(0, 1200), len: (desc.code || '').length }); } }); return m; };
@@ -208,15 +255,16 @@ export function hud(text) { hudSet(text); }
 export function stage_json(name, json) { let x = {}; try { x = JSON.parse(json); } catch (e) { x = { raw: String(json) }; }
   if (name === 'main') x.wasm = wasmTiming(); // wasm downloaded + compiled + instantiated: Rust code runs
   if (name === 'wasm-start' && window.__weShell) window.__weShell.started = true; // Rust runs: the shell's stall watchdog stands down
+  if (name === 'scene-ready') { x.pipeline_trace = pipeTrace(); x.raf = rafN; veilOff(); }
   if (name === 'assets-loaded') { const r = performance.getEntriesByType('resource').filter(e => e.name.includes('/assets/'));
     x.transfer_bytes = r.reduce((s, e) => s + (e.transferSize || 0), 0); x.files = r.length; }
   stage(name, x); }
-export function fatal(code, msg) { hudSet(code + ' ' + msg); post({ error: code + ' ' + msg, code, ...env }); }
+export function fatal(code, msg) { veilOff(); hudSet(code + ' ' + msg); post({ error: code + ' ' + msg, code, ...env }); }
 export function report(json) {
   if (reported) return; reported = true;
   const r = JSON.parse(json);
   const w = performance.getEntriesByType('resource').find(e => e.name.endsWith('_bg.wasm'));
-  Object.assign(r, env, { steady_frame_ms: steady, wasm_bytes: w ? w.transferSize : 0, gpu_memory_mb: gpuMem(), frame_pipeline: pipeStats(r.frames || 600) });
+  Object.assign(r, env, { steady_frame_ms: steady, wasm_bytes: w ? w.transferSize : 0, gpu_memory_mb: gpuMem(), frame_pipeline: pipeStats(r.frames || 600), pipeline_trace: pipeTrace(), raf_count: rafN });
   post(r).then(closeRunTab);
 }
 // Automated runs close their own tab when done (`we run` cannot reach Safari tabs on an iPhone). Browsers let a

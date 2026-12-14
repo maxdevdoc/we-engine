@@ -5,3 +5,6 @@
 /web/assets/*.png
 /target-tools
 target/
+*.ktx2
+*.wetex
+*.wehf

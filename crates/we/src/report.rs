@@ -88,6 +88,64 @@ const SETTLE_QUIET_MS: f64 = 3000.0;
 const SETTLE_MIN_MS: f64 = 4000.0;
 const SETTLE_MAX_MS: f64 = 20000.0;
 const SCENE_TIMEOUT_S: f64 = 90.0;
+/// Frames with everything requested loaded before scene-ready: systems that spawn on load get their frame, and
+/// what they spawn is requested (which restarts the count).
+const SETTLE_FRAMES: u32 = 10;
+/// Frames the `Heightfield` must have existed: systems on `resource_added::<Heightfield>` have spawned by then.
+const GROUND_FRAMES: u32 = 4;
+/// Consecutive frames without a new or compiling pipeline and without a stalled frame before scene-ready
+/// (ADR 0027: WebKit compiles a pipeline in its GPU process after `createRenderPipeline` returned and presents
+/// nothing meanwhile: 0.3-9 s frames on iPhone 11 when the scene arrived after scene-ready).
+const QUIET_FRAMES: u32 = 8;
+/// Settled frames after which a scene that never gets quiet (a device slower than 10 fps) is shown anyway.
+const QUIET_CAP_FRAMES: u32 = 900;
+
+/// One frame of what scene-ready waits for (see [`ReadyGate`]).
+#[derive(Clone, Copy, Default, Debug)]
+pub(crate) struct GateFrame {
+    /// A requested `ClusterMesh` asset is not loaded yet.
+    pub pending: bool,
+    /// Streaming pins (a terrain without `.wehf`) or, with `?stream=0`, any asset or texture incomplete.
+    pub blockers: bool,
+    /// Pipelines were created last frame, are compiling, or Bevy's cache grew.
+    pub pipelines_busy: bool,
+    /// Interval since the previous frame, ms.
+    pub frame_ms: f64,
+}
+
+/// The scene-ready gate. `settled` counts frames since anything was still loading: it used to keep counting while
+/// the pinned terrain pages loaded, so scene-ready fired in the frame the `Heightfield` appeared, before the game's
+/// `populate.run_if(resource_added::<Heightfield>)` had spawned the scene (18 of 63 loads of B2 on iPhone 11,
+/// docs/device-runs/2026-12-15-b2-iphone11.md). `quiet` counts consecutive frames that neither built a pipeline
+/// nor stalled; `ground` the frames the heightfield has existed.
+#[derive(Default, Debug)]
+pub(crate) struct ReadyGate {
+    pub settled: u32,
+    pub quiet: u32,
+    pub ground: u32,
+}
+
+impl ReadyGate {
+    /// Feeds one frame; `true` once nothing is loading for [`SETTLE_FRAMES`] (the caller then checks atlases,
+    /// probes and takes the MSAA decision, which releases a held heightfield).
+    pub fn step(&mut self, f: GateFrame, has_ground: bool) -> bool {
+        self.quiet = if f.pipelines_busy || f.frame_ms > READY_HITCH_MS { 0 } else { self.quiet + 1 };
+        if has_ground {
+            self.ground += 1;
+        }
+        if f.pending || f.blockers {
+            self.settled = 0;
+            return false;
+        }
+        self.settled += 1;
+        self.settled >= SETTLE_FRAMES
+    }
+    /// The last check: the terrain's heightfield is a few frames old (what was spawned on it is requested, so
+    /// `step` saw it pending), every pipeline of what is on screen is built and frames flow.
+    pub fn open(&self, terrain: bool) -> bool {
+        (!terrain || self.ground >= GROUND_FRAMES) && (self.quiet >= QUIET_FRAMES || self.settled >= QUIET_CAP_FRAMES)
+    }
+}
 
 /// Streaming knobs from the device profile (`streaming`) and the page flags `?stream=0` (load everything up front,
 /// A/B), `?streamkb=` (upload KB per frame), `?streammb=` (GPU MB for streamed data).
@@ -247,17 +305,25 @@ pub(crate) fn track_ready(
     atlases: Option<Res<we_clusters_bevy::ImpostorAtlases>>,
     (terrain, ground): (Query<(), With<crate::world::Terrain>>, Option<Res<crate::world::Heightfield>>),
     mut frames: Local<u32>,
-    mut settled: Local<u32>,
+    mut gate: Local<ReadyGate>,
     mut msaa_seen: Local<(u32, u32)>,
-    mut ground_age: Local<u32>,
+    mut prev: Local<(f64, u32)>,
 ) {
     *frames += 1;
     if ready.0 || p.failed {
         return;
     }
-    if ground.is_some() {
-        *ground_age += 1;
-    }
+    let now = web::now();
+    // [time, pipelines in Bevy's cache] of the previous frame
+    let (last_ms, last_pipes) = *prev;
+    *prev = (now, pipes.total());
+    let created = web::frame_counters().get(3).copied().unwrap_or(0.0) > 0.0;
+    let mut frame = GateFrame {
+        pipelines_busy: created || pipes.waiting() > 0 || pipes.total() != last_pipes,
+        frame_ms: if last_ms > 0.0 { now - last_ms } else { 0.0 },
+        ..default()
+    };
+    let timed_out = now - p.requested_ms > SCENE_TIMEOUT_S * 1000.0;
     // (MSAA sample count, frame it last changed): a ladder step may change it just before the lock below
     let msaa_now = gov.knobs().msaa;
     if msaa_seen.0 != msaa_now {
@@ -280,36 +346,33 @@ pub(crate) fn track_ready(
             _ => pending.push(m.0.path().map(|x| x.to_string()).unwrap_or_default()),
         }
     }
-    let now = web::now();
     if !pending.is_empty() {
-        *settled = 0;
-        if now - p.requested_ms > SCENE_TIMEOUT_S * 1000.0 {
+        frame.pending = true;
+        gate.step(frame, ground.is_some());
+        if timed_out {
             p.failed = true;
             report_fatal(&WeError::SceneTimeout { seconds: SCENE_TIMEOUT_S as f32, pending });
         }
         return;
     }
-    // no cluster meshes: wait a few frames (Startup spawns land) then go
-    // everything requested so far is loaded; wait some frames so systems that spawn on load (scatter after
-    // the terrain arrives) get their meshes in too, and for the cluster GPU path to report
-    *settled += 1;
+    // Everything requested so far is loaded. The settle frames (systems that spawn on load get their meshes in)
+    // are counted only while nothing else is loading either: streaming pins (ADR 0025: a terrain without a `.wehf`;
+    // with `?stream=0` everything). Then the cluster GPU path must have reported.
+    frame.blockers = sstats.ready_blockers > 0 && !timed_out;
     let has = !seen.is_empty();
-    if *settled < 10 || (has && stats.readbacks == 0) || *frames < 3 {
+    if !gate.step(frame, ground.is_some()) || (has && stats.readbacks == 0) || *frames < 3 {
         return;
     }
-    // streaming (ADR 0025): pinned assets complete (terrain without a `.wehf`); with `?stream=0` everything
-    if sstats.ready_blockers > 0 && now - p.requested_ms < SCENE_TIMEOUT_S * 1000.0 {
-        return;
-    }
+    let settled = gate.settled;
     // impostor atlases (PNG decode + CPU mips + upload, one per frame) behind the veil too (cap ~20 s of frames)
-    if atlases.as_ref().is_some_and(|a| a.pending(&server) > 0) && *settled < 1200 {
+    if atlases.as_ref().is_some_and(|a| a.pending(&server) > 0) && settled < 1200 {
         return;
     }
     // ProbeVolumes: wait for the cache to fill (≈ 30–60 frames at the default ray budget; cap 10 s of frames)
     if let Some(ps) = &probes
         && ps.volumes > 0
         && !ps.converged
-        && *settled < 600
+        && settled < 600
     {
         return;
     }
@@ -324,7 +387,7 @@ pub(crate) fn track_ready(
         // scene keeps 4x MSAA for the session and the governor must give up everything else instead (B2 on Mac
         // Chrome: locked at 4x on no data, descended to fog low / LOD 4 / res 0.5 — ADR 0022).
         let can_drop = gov.knobs().msaa > gov.profile().knobs.msaa.iter().copied().min().unwrap_or(1);
-        if cfg.governor && can_drop && gov.p95().is_none() && *settled < MSAA_WAIT_FRAMES {
+        if cfg.governor && can_drop && gov.p95().is_none() && settled < MSAA_WAIT_FRAMES {
             return;
         }
         let heavy = cfg.governor && (gov.level() >= 3 || gov.p95().is_some_and(|x| x > gov.profile().gpu_budget_ms));
@@ -350,8 +413,9 @@ pub(crate) fn track_ready(
     // the terrain's heightfield (its `.wehf`, decision 0026; held until the MSAA decision above): the scatter and
     // the walker stand on it, and what the scatter spawns is waited for by the checks above
     // (a few frames after it appears: systems running on `resource_added::<Heightfield>` have spawned by then, and
-    // what they load is pending above, which restarts the settle count)
-    if !terrain.is_empty() && (ground.is_none() || *ground_age < 4) && now - p.requested_ms < SCENE_TIMEOUT_S * 1000.0 {
+    // what they load is pending above, which restarts the settle count). And every pipeline of what is on screen
+    // is built and frames flow again (they do not while WebKit compiles, ADR 0027).
+    if !gate.open(!terrain.is_empty()) && !timed_out {
         return;
     }
     ready.0 = true;
@@ -701,5 +765,71 @@ pub(crate) fn probe(
 pub(crate) fn native_exit(p: Res<Probe>, mut exit: MessageWriter<AppExit>) {
     if cfg!(not(target_arch = "wasm32")) && p.exit {
         exit.write(AppExit::Success);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Replays a load: `frames[i]` = (frame, heightfield exists). Returns the frame at which scene-ready fires.
+    fn open_frame(frames: &[(GateFrame, bool)], terrain: bool) -> Option<usize> {
+        let mut g = ReadyGate::default();
+        frames.iter().position(|(f, ground)| g.step(*f, *ground) && g.open(terrain))
+    }
+
+    /// The premature scene-ready of the B2 review: the terrain base is loaded (nothing pending) while its pinned
+    /// pages still load for longer than the settle count; the `Heightfield` appears in the frame the last page
+    /// lands and the game spawns its scene one frame later. The gate must stay shut until that scene is loaded
+    /// and its pipelines are built.
+    #[test]
+    fn ready_waits_for_the_scene_spawned_on_the_heightfield() {
+        let ok = GateFrame { frame_ms: 16.0, ..Default::default() };
+        let mut f = vec![];
+        f.extend([(GateFrame { pending: true, ..ok }, false); 20]); // terrain base loading
+        f.extend([(GateFrame { blockers: true, ..ok }, false); 40]); // pinned pages: far more than SETTLE_FRAMES
+        let heightfield = f.len();
+        f.push((ok, true)); // Heightfield inserted this frame
+        f.push((ok, true)); // `populate` runs (its spawns are applied after this frame's check)
+        let spawned = f.len();
+        f.extend([(GateFrame { pending: true, ..ok }, true); 30]); // cabin, trees, ... loading
+        f.extend([(GateFrame { pipelines_busy: true, frame_ms: 400.0, ..ok }, true); 3]); // their pipelines compile
+        let compiled = f.len();
+        f.extend([(ok, true); 40]);
+        let at = open_frame(&f, true).expect("opens");
+        assert!(at >= spawned + 30, "opened at {at} before the spawned scene was loaded");
+        assert!(at >= compiled + QUIET_FRAMES as usize - 1, "opened at {at} while pipelines were compiling");
+        assert!(at < compiled + 12, "opened late: {at}");
+        // the rule before ADR 0027 (settle frames counted while blockers were pending) opened in the frame the
+        // heightfield arrived:
+        let mut settled = 0;
+        let old = f.iter().position(|(x, _)| {
+            if x.pending {
+                settled = 0;
+                return false;
+            }
+            settled += 1;
+            settled >= 10 && !x.blockers
+        });
+        assert_eq!(old, Some(heightfield));
+    }
+
+    #[test]
+    fn ready_without_terrain_stalls_and_slow_devices() {
+        let ok = GateFrame { frame_ms: 16.0, ..Default::default() };
+        // no terrain: opens after the settle frames
+        assert_eq!(open_frame(&[(ok, false); 30], false), Some(SETTLE_FRAMES as usize - 1));
+        // a terrain whose heightfield is held (until the MSAA decision) keeps the gate shut, then GROUND_FRAMES
+        let mut f = vec![(ok, false); 50];
+        f.extend([(ok, true); 20]);
+        assert_eq!(open_frame(&f, true), Some(50 + GROUND_FRAMES as usize - 1));
+        // a stalled frame (a compile seen only as a long frame) restarts the quiet count
+        let mut f = vec![(ok, false); 6];
+        f.push((GateFrame { frame_ms: 2600.0, ..ok }, false));
+        f.extend([(ok, false); 20]);
+        assert_eq!(open_frame(&f, false), Some(6 + QUIET_FRAMES as usize));
+        // a device that never gets under 100 ms per frame is not held forever
+        let slow = (GateFrame { frame_ms: 150.0, ..ok }, false);
+        assert_eq!(open_frame(&vec![slow; 2000], false), Some(QUIET_CAP_FRAMES as usize - 1));
     }
 }
