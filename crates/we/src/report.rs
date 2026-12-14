@@ -38,6 +38,8 @@ pub(crate) struct Probe {
     tris: Vec<u64>,
     /// per sampled frame: shadow triangles and the shadow views by cache use [direct, rebuild, hit]
     shadow_tris: Vec<u64>,
+    /// Occlusion culling counters per sampled frame (tested, deferred, late, culled clusters; culled, late triangles; passes ran).
+    occ: Vec<[u64; 7]>,
     cache_views: [u64; 3],
     done: bool,
     hud_t: f64,
@@ -227,6 +229,14 @@ pub(crate) fn bridge_lod(lod: Res<ClusterLodThreshold>, mut s: ResMut<ClusterSet
         }
         if let Some(v) = cfg.get("shadowpad").and_then(|v| v.parse().ok()) {
             s.shadow_cache_pad = v;
+        }
+        // `?hiz=0`: no occlusion culling of clusters (A/B of the depth pyramid, decision 0028)
+        // (`hiz=1` always on; default `auto`: suspended while it culls under 5 % of the triangles)
+        match cfg.get("hiz").as_deref() {
+            Some("0") => s.occlusion_culling = we_clusters_bevy::OcclusionCulling::Off,
+            Some("1") => s.occlusion_culling = we_clusters_bevy::OcclusionCulling::On,
+            Some("auto") => s.occlusion_culling = we_clusters_bevy::OcclusionCulling::Auto,
+            _ => {}
         }
     }
     if lod.is_changed() && s.threshold_px != lod.0 {
@@ -497,6 +507,7 @@ pub(crate) fn probe(
         p.frames.push(now - l);
         p.tris.push(stats.triangles_drawn);
         p.shadow_tris.push(stats.shadow_triangles_drawn);
+        p.occ.push([stats.occlusion_tested, stats.occlusion_deferred, stats.occlusion_late, stats.occlusion_culled, stats.occlusion_culled_triangles, stats.occlusion_late_triangles, (stats.hiz_views > 0) as u64]);
         for (a, b) in p.cache_views.iter_mut().zip(stats.shadow_cache_views) {
             *a += b as u64;
         }
@@ -562,6 +573,14 @@ pub(crate) fn probe(
     };
     let draw_p50 = draw_col(0, 0.5);
     let draw_estimate = (stats.batches as u64 / (1 + stats.shadow_views as u64).max(1) + meshes.iter().count() as u64) * (1 + stats.shadow_views as u64);
+    let occ_rows = &p.occ[WARMUP_FRAMES.min(p.occ.len())..];
+    let occ_q = |i: usize, q: f64| -> u64 {
+        let mut v: Vec<u64> = occ_rows.iter().map(|r| r[i]).collect();
+        v.sort();
+        v.get(((v.len().max(1) - 1) as f64 * q) as usize).copied().unwrap_or(0)
+    };
+    let occ = |i: usize| occ_q(i, 0.5);
+    let occ_max = |i: usize| occ_q(i, 1.0);
     let mut scene = json!({
         "source_triangles": stats.source_triangles,
         "instances": stats.instances,
@@ -578,6 +597,18 @@ pub(crate) fn probe(
         "shadow_cache": {
             "on": settings.shadow_cache && settings.shadows,
             "direct": p.cache_views[0], "rebuild": p.cache_views[1], "hit": p.cache_views[2],
+        },
+        // occlusion culling of clusters in the main views (decision 0028), p50 of the sampled frames: clusters of the
+        // cut inside the frustum (tested), not confirmed visible by last frame's depth pyramid (deferred), deferred
+        // and drawn by the late pass (late), hidden (culled) with their triangles; GPU ms of the pyramid build and
+        // of the late selection + draw (0 without timestamp queries)
+        "occlusion": {
+            "mode": format!("{:?}", settings.occlusion_culling).to_lowercase(),
+            // share of the sampled frames that ran the occlusion passes (auto suspends them in open scenes)
+            "active_share": (occ_rows.iter().filter(|r| r[6] > 0).count() as f64 / occ_rows.len().max(1) as f64 * 100.0).round() / 100.0,
+            "clusters_tested_p50": occ(0), "clusters_deferred_p50": occ(1), "clusters_late_p50": occ(2), "clusters_culled_p50": occ(3),
+            "triangles_culled_p50": occ(4), "triangles_late_p50": occ(5), "triangles_late_max": occ_max(5),
+            "gpu_pyramid_ms": stats.gpu_hiz_ms, "gpu_late_ms": stats.gpu_late_ms,
         },
         "reflection_triangles_drawn": stats.reflection_triangles_drawn,
         "batches": stats.batches,

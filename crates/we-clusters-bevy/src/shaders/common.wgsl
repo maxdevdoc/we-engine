@@ -18,6 +18,15 @@ struct View {
     post: vec4<u32>,           // tonemapping in the shader (LDR views, like Bevy's TONEMAP_IN_SHADER): x = method
                                // (0 off, 1 TonyMcMapface LUT, 2 Reinhard, 3 Reinhard luminance, 4 ACES fitted), y = deband dither,
                                // z = ClusterSettings::debug_flags, w = mip bias (f32 bits; camera MipBias)
+    // Occlusion culling (hiz.wgsl, select.wgsl; ADR 0028). The pyramid holds the depth of one frame of this
+    // view; `prev` = the camera of the frame it holds when `select_clusters` runs (last frame), `cur` = this
+    // frame's camera (`select_late`, after the pyramid was rebuilt from this frame's depth).
+    hiz_prev_view: mat4x4<f32>,   // view_from_world
+    hiz_cur_view: mat4x4<f32>,
+    hiz_prev_proj: vec4<f32>,     // P00, P11, A, B: ndc depth = A + B / view depth (reverse-Z)
+    hiz_cur_proj: vec4<f32>,
+    hiz: vec4<u32>,               // x: 1 = occlusion culling in this view, y: 1 = last frame's pyramid is usable, z: mip count
+    hiz_size: vec4<f32>,          // pyramid level 0 size in texels (xy), uv margin (zw: one viewport pixel)
 }
 
 struct Batch {

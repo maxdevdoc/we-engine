@@ -25,7 +25,7 @@ use crate::{AssetMaterials, ClusterLodScale, ClusterMaterial, ClusterMesh, Clust
 use bevy::light::{NotShadowCaster, NotShadowReceiver, ShadowFilteringMethod};
 use bevy::asset::{AssetId, RenderAssetUsages};
 use bevy::camera::{MainPassResolutionOverride, Viewport};
-use bevy::core_pipeline::core_3d::{CORE_3D_DEPTH_FORMAT, main_opaque_pass_3d};
+use bevy::core_pipeline::core_3d::{CORE_3D_DEPTH_FORMAT, main_opaque_pass_3d, main_transparent_pass_3d};
 use bevy::core_pipeline::tonemapping::{DebandDither, Tonemapping, TonemappingLuts};
 use bevy::render::texture::FallbackImage;
 use bevy::core_pipeline::{Core3d, Core3dSystems};
@@ -65,13 +65,38 @@ fn fs(@builtin(position) p: vec4<f32>) -> @builtin(frag_depth) f32 {
 }
 "#;
 
-const VIEW_BYTES: u64 = 336;
+/// Depth pyramid build (occlusion culling): single-sample and multisampled depth variants.
+const HIZ_WGSL: &str = include_str!("shaders/hiz.wgsl");
+fn hiz_wgsl(multisampled: bool) -> String {
+    if !multisampled {
+        return HIZ_WGSL.to_string();
+    }
+    let (a, b) = (HIZ_WGSL.find("//#DEPTH_PIXEL").expect("marker"), HIZ_WGSL.find("//#END").expect("marker"));
+    let ms = "fn depth_pixel(p: vec2<i32>) -> f32 {
+    var d = 1.0;
+    let n = i32(textureNumSamples(depth_tex));
+    for (var s = 0; s < n; s = s + 1) {
+        d = min(d, textureLoad(depth_tex, p, s));
+    }
+    return d;
+}
+";
+    format!("{}{}{}", &HIZ_WGSL[..a], ms, &HIZ_WGSL[b..]).replacen("var depth_tex: texture_depth_2d;", "var depth_tex: texture_depth_multisampled_2d;", 1)
+}
+
+const VIEW_BYTES: u64 = 528;
 const BATCH_BYTES: u64 = 112;
 /// One material slot record (`MaterialSlot` in common.wgsl).
 const MATERIAL_BYTES: u64 = 64;
 const INSTANCE_BYTES: u64 = 160;
 /// Indirect args + counters per (view, batch), see `Args` in select.wgsl.
-const ARGS_BYTES: u64 = 112;
+const ARGS_BYTES: u64 = 160;
+/// Occlusion culling, late pass: its drawIndexedIndirect and the `select_late` dispatch (copied to `late_args`).
+const ARGS_DRAW_LATE: u64 = 112;
+const ARGS_DISPATCH_LATE: u64 = 144;
+/// Largest pyramid level 0 side and candidate list per (view, batch).
+const HIZ_MAX_SIDE: u32 = 512;
+const MAX_CANDIDATES: u64 = 1 << 18;
 const ARGS_DRAW_INDEXED: u64 = 0;
 const ARGS_DISPATCH_EXPAND: u64 = 20;
 const ARGS_DRAW: u64 = 32;
@@ -81,8 +106,9 @@ const MAX_POINT_LIGHTS: usize = 8;
 const LIGHTS_BYTES: u64 = 32 + MAX_CASCADES as u64 * 80 + MAX_POINT_LIGHTS as u64 * 128;
 const WORKGROUP: u32 = 64;
 const READBACK_RING: usize = 3;
-/// Readback layout: 4 × u64 GPU timestamps (select begin/end, draw begin/end), then one args slot per batch.
-const TS_BYTES: u64 = 32;
+/// Readback layout: 8 × u64 GPU timestamps (select begin/end, draw begin/end; occlusion culling: pyramid build
+/// begin/end, late select begin .. late draw end), then one args slot per batch.
+const TS_BYTES: u64 = 64;
 /// Smallest index buffer per (view, batch), in u32 indices (= 64 K triangles, 768 KB).
 const MIN_INDICES: u64 = 3 << 16;
 
@@ -117,6 +143,7 @@ pub(crate) fn build(app: &mut App, shared: SharedStats) {
                     .after(shared_shadow_pass::<LATE_SHADOW_PASS>)
                     .before(Core3dSystems::MainPass),
                 (cluster_select_pass, cluster_draw_pass).chain().in_set(Core3dSystems::MainPass).before(main_opaque_pass_3d),
+                cluster_late_pass.in_set(Core3dSystems::MainPass).after(main_opaque_pass_3d).before(main_transparent_pass_3d),
             ),
         );
 }
@@ -502,6 +529,12 @@ struct Pipelines {
     select: ComputePipeline,
     finalize: ComputePipeline,
     expand: ComputePipeline,
+    select_late: ComputePipeline,
+    finalize_late: ComputePipeline,
+    /// Depth pyramid passes, made when the first view with occlusion culling appears.
+    hiz: Option<HizPipelines>,
+    /// 1×1 r32float for the pyramid binding of views without occlusion culling.
+    dummy_hiz_view: TextureView,
     select_layout: BindGroupLayout,
     expand_layout: BindGroupLayout,
     draw_layout: BindGroupLayout,
@@ -528,6 +561,32 @@ struct Pipelines {
     material_sampler_iso: Sampler,
 }
 
+/// Depth pyramid render pipelines: level 0 from the depth buffer ([single-sample, multisampled]), level n + 1 from n.
+struct HizPipelines {
+    reduce_layout: [BindGroupLayout; 2],
+    reduce: [RenderPipeline; 2],
+    down_layout: BindGroupLayout,
+    down: RenderPipeline,
+}
+
+/// Occlusion culling state of one main view (ADR 0028): the depth pyramid and the camera it holds.
+struct HizView {
+    texture: Texture,
+    size: UVec2,
+    /// All mips (the selection's binding), one view per mip (attachments) and the bind group reading mip i.
+    view: TextureView,
+    mips: Vec<TextureView>,
+    down_bgs: Vec<BindGroup>,
+    /// `Params` of hiz.wgsl (viewport of the depth buffer, level 0 size).
+    params: Buffer,
+    /// Level 0 bind group, for the depth view it was made with.
+    reduce_bg: Mutex<Option<(TextureViewId, BindGroup)>>,
+    /// (view_from_world, projection terms) of the frame the pyramid holds once this frame's build ran.
+    camera: (Mat4, Vec4),
+    /// Frame of the last build (set by the pass).
+    built: AtomicU64,
+}
+
 struct BatchGpu {
     batch_uniform: Buffer,
     instances: Buffer,
@@ -539,6 +598,10 @@ struct BatchGpu {
     index: Option<Buffer>,
     index_cap: u64,
     args: Buffer,
+    /// Occlusion culling: candidates of the late pass (pairs of u32) and the indirect dispatch over them.
+    cands: Buffer,
+    cands_cap: u64,
+    late_args: Buffer,
     select_bg: Option<BindGroup>,
     expand_bg: Option<BindGroup>,
     draw_bg: Option<BindGroup>,
@@ -571,6 +634,9 @@ struct ViewGpu {
     /// Mirrored view (`invert_culling`: planar reflections).
     invert: bool,
     seen: u64,
+    /// Occlusion culling on in this view this frame; the pyramid lives while the view is eligible.
+    hiz_on: bool,
+    hiz: Option<HizView>,
     /// Frame whose selection has been encoded: a point light's six faces share one selection, made by the
     /// first face that runs in the frame.
     selected: AtomicU64,
@@ -680,6 +746,9 @@ struct FrameMeta {
     clusters_tested: u64,
     shadow_views: u32,
     indexed: bool,
+    /// Main views with occlusion culling this frame; the timed view is one of them (8 timestamps).
+    hiz_views: u32,
+    hiz_timed: bool,
     /// Per readback slot: the (view, batch) and what kind of view it is.
     slots: Vec<((u64, BatchKey), SlotKind)>,
     /// Shadow views this frame by cache mode (direct, rebuild, hit).
@@ -689,6 +758,8 @@ struct FrameMeta {
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum SlotKind {
     Main,
+    /// Main view with occlusion culling (the occlusion counters are meaningful).
+    MainHiz,
     /// Mirrored camera (planar reflection).
     Mirror,
     Shadow,
@@ -734,6 +805,8 @@ fn create_pipelines(device: &RenderDevice, queue: &RenderQueue) -> Pipelines {
             storage_entry(4, c, false),
             storage_entry(5, c, false),
             storage_entry(6, c, false),
+            texture_entry_vis(7, TextureSampleType::Float { filterable: false }, TextureViewDimension::D2, c),
+            storage_entry(8, c, false),
         ],
     );
     let expand_layout = device.create_bind_group_layout(
@@ -816,6 +889,19 @@ fn create_pipelines(device: &RenderDevice, queue: &RenderQueue) -> Pipelines {
     let select = compute(&select_pl, &select_module, "select_clusters");
     let finalize = compute(&select_pl, &select_module, "finalize");
     let expand = compute(&expand_pl, &expand_module, "expand");
+    let select_late = compute(&select_pl, &select_module, "select_late");
+    let finalize_late = compute(&select_pl, &select_module, "finalize_late");
+    let dummy_hiz = device.create_texture(&TextureDescriptor {
+        label: Some("we_clusters_dummy_hiz"),
+        size: Extent3d { width: 1, height: 1, depth_or_array_layers: 1 },
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: TextureDimension::D2,
+        format: TextureFormat::R32Float,
+        usage: TextureUsages::TEXTURE_BINDING,
+        view_formats: &[],
+    });
+    let dummy_hiz_view = dummy_hiz.create_view(&TextureViewDescriptor::default());
     let main_pl = pl("we_clusters_main_pl", &[&draw_layout, &lights_layout, &material_layout]);
     let impostor_pl = pl("we_clusters_impostor_pl", &[&draw_layout, &lights_layout, &material_layout, &atlas_layout]);
     let shadow_pl = pl("we_clusters_shadow_pl", &[&draw_layout]);
@@ -892,6 +978,10 @@ fn create_pipelines(device: &RenderDevice, queue: &RenderQueue) -> Pipelines {
         select,
         finalize,
         expand,
+        select_late,
+        finalize_late,
+        hiz: None,
+        dummy_hiz_view,
         select_layout,
         expand_layout,
         draw_layout,
@@ -914,6 +1004,113 @@ fn create_pipelines(device: &RenderDevice, queue: &RenderQueue) -> Pipelines {
         material_sampler,
         material_sampler_iso,
     }
+}
+
+fn create_hiz_pipelines(device: &RenderDevice) -> HizPipelines {
+    let wd = device.wgpu_device();
+    let f = ShaderStages::FRAGMENT;
+    let down_layout = device.create_bind_group_layout(
+        "we_clusters_hiz_down_layout",
+        &[texture_entry_vis(2, TextureSampleType::Float { filterable: false }, TextureViewDimension::D2, f)],
+    );
+    let reduce_layout = [false, true].map(|multisampled| {
+        device.create_bind_group_layout(
+            "we_clusters_hiz_reduce_layout",
+            &[
+                uniform_entry(0, f),
+                BindGroupLayoutEntry {
+                    binding: 1,
+                    visibility: f,
+                    ty: BindingType::Texture { sample_type: TextureSampleType::Depth, view_dimension: TextureViewDimension::D2, multisampled },
+                    count: None,
+                },
+            ],
+        )
+    });
+    let modules = [false, true].map(|ms| wd.create_shader_module(ShaderModuleDescriptor { label: Some("we_clusters_hiz"), source: ShaderSource::Wgsl(hiz_wgsl(ms).into()) }));
+    let pipe = |label: &'static str, module: &ShaderModule, layout: &BindGroupLayout, entry: &'static str| {
+        let pl = device.create_pipeline_layout(&PipelineLayoutDescriptor { label: Some(label), bind_group_layouts: &[Some(&**layout)], immediate_size: 0 });
+        device.create_render_pipeline(&RawRenderPipelineDescriptor {
+            label: Some(label),
+            layout: Some(&pl),
+            vertex: RawVertexState { module, entry_point: Some("vs"), compilation_options: PipelineCompilationOptions::default(), buffers: &[] },
+            primitive: PrimitiveState::default(),
+            depth_stencil: None,
+            multisample: MultisampleState::default(),
+            fragment: Some(RawFragmentState {
+                module,
+                entry_point: Some(entry),
+                compilation_options: PipelineCompilationOptions::default(),
+                targets: &[Some(ColorTargetState { format: TextureFormat::R32Float, blend: None, write_mask: ColorWrites::ALL })],
+            }),
+            multiview_mask: None,
+            cache: None,
+        })
+    };
+    let reduce = [
+        pipe("we_clusters_hiz_reduce", &modules[0], &reduce_layout[0], "fs_reduce"),
+        pipe("we_clusters_hiz_reduce_ms", &modules[1], &reduce_layout[1], "fs_reduce"),
+    ];
+    let down = pipe("we_clusters_hiz_down", &modules[0], &down_layout, "fs_down");
+    HizPipelines { reduce_layout, reduce, down_layout, down }
+}
+
+/// Pyramid level 0 for a viewport: per axis the largest power of two ≤ half the viewport, 32..=512
+/// (a texel covers ≥ 2 depth pixels; 512 × 512 at most, whatever the canvas).
+fn hiz_size(viewport: UVec2) -> UVec2 {
+    let side = |v: u32| (1u32 << (31 - (v / 2).max(1).leading_zeros())).clamp(32, HIZ_MAX_SIDE);
+    UVec2::new(side(viewport.x), side(viewport.y))
+}
+
+fn new_hiz(device: &RenderDevice, hp: &HizPipelines, size: UVec2) -> HizView {
+    // down to 4 texels on the long side: larger spheres than that level resolves are drawn untested
+    let mips = (size.max_element().trailing_zeros() + 1).saturating_sub(2).max(1);
+    let texture = device.create_texture(&TextureDescriptor {
+        label: Some("we_clusters_hiz"),
+        size: Extent3d { width: size.x, height: size.y, depth_or_array_layers: 1 },
+        mip_level_count: mips,
+        sample_count: 1,
+        dimension: TextureDimension::D2,
+        format: TextureFormat::R32Float,
+        usage: TextureUsages::RENDER_ATTACHMENT | TextureUsages::TEXTURE_BINDING,
+        view_formats: &[],
+    });
+    let view = texture.create_view(&TextureViewDescriptor { label: Some("we_clusters_hiz"), ..default() });
+    let mip_views: Vec<TextureView> = (0..mips)
+        .map(|i| texture.create_view(&TextureViewDescriptor { label: Some("we_clusters_hiz_mip"), base_mip_level: i, mip_level_count: Some(1), ..default() }))
+        .collect();
+    let down_bgs = mip_views
+        .iter()
+        .take(mips as usize - 1)
+        .map(|v| device.create_bind_group("we_clusters_hiz_down_bg", &hp.down_layout, &[BindGroupEntry { binding: 2, resource: BindingResource::TextureView(v) }]))
+        .collect();
+    HizView {
+        texture,
+        size,
+        view,
+        mips: mip_views,
+        down_bgs,
+        params: device.create_buffer(&BufferDescriptor {
+            label: Some("we_clusters_hiz_params"),
+            size: 32,
+            usage: BufferUsages::UNIFORM | BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        }),
+        reduce_bg: Mutex::new(None),
+        camera: (Mat4::IDENTITY, Vec4::ZERO),
+        built: AtomicU64::new(0),
+    }
+}
+
+/// The occlusion-culling part of the view uniform (`View::hiz_*` in common.wgsl); zero = off.
+#[derive(Clone, Copy, Default)]
+struct HizUniform {
+    prev_view: Mat4,
+    cur_view: Mat4,
+    prev_proj: Vec4,
+    cur_proj: Vec4,
+    flags: [u32; 4],
+    size: Vec4,
 }
 
 fn draw_pipeline(device: &RenderDevice, p: &Pipelines, key: DrawKey) -> RenderPipeline {
@@ -1119,6 +1316,8 @@ type CameraQuery<'w, 's> = Query<
             Option<&'static DebandDither>,
             Option<&'static bevy::render::camera::TemporalJitter>,
             Option<&'static bevy::render::camera::MipBias>,
+            Option<&'static MainPassResolutionOverride>,
+            &'static Camera3d,
         ),
     ),
     // 3D cameras only: the 2D camera of the resolution upscale (order 1000) used to count as the "player's
@@ -1179,7 +1378,7 @@ fn prepare_clusters(
             queries: device.wgpu_device().create_query_set(&wgpu::QuerySetDescriptor {
                 label: Some("we_clusters_timestamps"),
                 ty: wgpu::QueryType::Timestamp,
-                count: 4,
+                count: 8,
             }),
             resolve: device.create_buffer(&BufferDescriptor {
                 label: Some("we_clusters_timestamps_resolve"),
@@ -1207,7 +1406,7 @@ fn prepare_clusters(
     ordered.sort_by_key(|c| (c.1.invert_culling, -c.2.order));
 
     // ---- main views (+ the directional cascade views of each camera)
-    for (entity, view, camera, target, msaa, fog, view_lights, shadow_bindings, filter, (tonemapping, dither, jitter, mip_bias)) in ordered {
+    for (entity, view, camera, target, msaa, fog, view_lights, shadow_bindings, filter, (tonemapping, dither, jitter, mip_bias, resolution_override, camera_3d)) in ordered {
         let lod_scale = ex.lod_scales.get(&entity);
         let samples = msaa.map_or(1, |m| m.samples());
         let format = target.main_texture_format();
@@ -1261,6 +1460,47 @@ fn prepare_clusters(
         let vg = view_gpu(&mut st.views, &device, entity, ViewKind::Main, frame);
         vg.pipeline_key = (format, samples);
         vg.invert = invert;
+        // Occlusion culling (ADR 0028): non-mirrored perspective views on the indexed path whose depth buffer can
+        // be read in a shader. Each such view has its own pyramid; shadow and mirrored views are never tested.
+        let cfv = view.clip_from_view;
+        let perspective = cfv.col(2).x == 0.0 && cfv.col(2).y == 0.0 && cfv.col(2).w == -1.0 && cfv.col(3).w == 0.0;
+        let readable = TextureUsages::from_bits_retain(camera_3d.depth_texture_usages.0).contains(TextureUsages::TEXTURE_BINDING);
+        let mut hiz_u = HizUniform::default();
+        vg.hiz_on = false;
+        let occlusion = settings.occlusion_culling != crate::OcclusionCulling::Off && !crate::OCCLUSION_SUSPENDED.load(Ordering::Relaxed);
+        if occlusion && settings.indexed && !invert && perspective && readable {
+            let (origin, size) = Viewport::from_viewport_and_override(camera.viewport.as_ref(), resolution_override)
+                .map_or((UVec2::ZERO, UVec2::new(view.viewport.z, view.viewport.w)), |v| (v.physical_position, v.physical_size));
+            let size = size.max(UVec2::ONE);
+            let hsize = hiz_size(size);
+            let hp = pipelines.hiz.get_or_insert_with(|| create_hiz_pipelines(&device));
+            if vg.hiz.as_ref().is_none_or(|h| h.size != hsize) {
+                if let Some(old) = vg.hiz.take() {
+                    old.texture.destroy();
+                }
+                vg.hiz = Some(new_hiz(&device, hp, hsize));
+            }
+            if let Some(hv) = vg.hiz.as_mut() {
+                let cur = (view.world_from_view.to_matrix().inverse(), Vec4::new(cfv.col(0).x, cfv.col(1).y, -cfv.col(2).z, cfv.col(3).z));
+                // last frame's pyramid is usable when last frame's pass built it
+                let prev_ok = frame > 1 && hv.built.load(Ordering::Relaxed) == frame - 1;
+                hiz_u = HizUniform {
+                    prev_view: hv.camera.0,
+                    cur_view: cur.0,
+                    prev_proj: hv.camera.1,
+                    cur_proj: cur.1,
+                    flags: [1, prev_ok as u32, hv.mips.len() as u32, 0],
+                    size: Vec4::new(hsize.x as f32, hsize.y as f32, 1.0 / size.x as f32, 1.0 / size.y as f32),
+                };
+                hv.camera = cur;
+                let mut pb = Bytes::default();
+                pb.v4(Vec4::new(origin.x as f32, origin.y as f32, size.x as f32, size.y as f32)).v4(Vec4::new(hsize.x as f32, hsize.y as f32, 0.0, 0.0));
+                queue.write_buffer(&hv.params, 0, &pb.0);
+                vg.hiz_on = true;
+            }
+        } else if let Some(old) = vg.hiz.take() {
+            old.texture.destroy();
+        }
         // TAA (we-quality `upscale: taa`): the same sub-pixel jitter as Bevy's view uniform; culling and LOD
         // keep the unjittered matrix.
         let cfw_draw = match jitter {
@@ -1284,6 +1524,7 @@ fn prepare_clusters(
             view.world_from_view.forward().as_vec3(),
             lod.eye.extend(1.0),
             post,
+            &hiz_u,
         );
         queue.write_buffer(&vg.view_uniform, 0, &bytes);
 
@@ -1603,6 +1844,7 @@ fn prepare_clusters(
             Vec3::NEG_Z,
             bill,
             [0, 0, 0, 0],
+            &HizUniform::default(),
         );
         queue.write_buffer(&vg.view_uniform, 0, &bytes);
         // the other faces of a point light: own matrices, the leader's planes (unused when drawing)
@@ -1634,6 +1876,7 @@ fn prepare_clusters(
                 Vec3::NEG_Z,
                 bill,
                 [0, 0, 0, 0],
+                &HizUniform::default(),
             );
             queue.write_buffer(buf, 0, &bytes);
         }
@@ -1695,6 +1938,9 @@ fn prepare_clusters(
             let want_visible = (n * gpu.cluster_count as u64).min(settings.max_visible_clusters_per_batch.clamp(1, 1 << 20) as u64);
             grow_buffer(&device, &mut bg.visible, &mut bg.visible_cap, want_visible, 12, BufferUsages::STORAGE, "we_clusters_visible");
             let capacity = want_visible.min(bg.visible_cap) as u32;
+            if vg.hiz_on {
+                grow_buffer(&device, &mut bg.cands, &mut bg.cands_cap, want_visible.min(MAX_CANDIDATES), 8, BufferUsages::STORAGE, "we_clusters_cands");
+            }
             if settings.indexed {
                 // Grow to 1.25 × the last requested size (readback feedback), never shrink.
                 // a cache view starts from what its shadow view needed when it drew every caster
@@ -1809,7 +2055,10 @@ fn prepare_clusters(
             ab.u(gpu.max_cluster_triangles * 3).u(0).u(0).u(0); // drawIndirect (v1 path)
             ab.u(6).u(0).u(0).u(0); // drawIndirect (impostors)
             ab.u(0).u(0).u(u32::MAX).u(0).u(0).u(0).u(0).u(0); // counters
-            ab.u(0).u(0).u(0).u(0); // streaming feedback (want, keep), pad
+            ab.u(0).u(0).u(0).u(0); // streaming feedback (want, keep), occlusion stats (late, culled triangles)
+            ab.u(0).u(1).u(0).u(0).u(0); // drawIndexedIndirect (late pass)
+            ab.u(0).u(0).u(0); // expand range, early slots
+            ab.u(0).u(1).u(1).u(0); // dispatch (select_late), pad
             debug_assert_eq!(ab.0.len() as u64, ARGS_BYTES);
             queue.write_buffer(&bg.args, 0, &ab.0);
 
@@ -1819,6 +2068,7 @@ fn prepare_clusters(
                 bg.index.as_ref().map(|b| b.id()),
                 settings.indexed,
                 vg.face_views.iter().map(|b| b.id()).collect::<Vec<_>>(),
+                (bg.cands.id(), vg.hiz.as_ref().filter(|_| vg.hiz_on).map(|h| h.view.id())),
             ));
             if bg.select_bg.is_none() || bg.draw_bg.is_none() || bg.bg_key != bg_key {
             bg.bg_key = bg_key;
@@ -1833,6 +2083,11 @@ fn prepare_clusters(
                     BindGroupEntry { binding: 4, resource: bg.visible.as_entire_binding() },
                     BindGroupEntry { binding: 5, resource: bg.args.as_entire_binding() },
                     BindGroupEntry { binding: 6, resource: bg.impostors.as_entire_binding() },
+                    BindGroupEntry {
+                        binding: 7,
+                        resource: BindingResource::TextureView(vg.hiz.as_ref().filter(|_| vg.hiz_on).map_or(&pipelines.dummy_hiz_view, |h| &h.view)),
+                    },
+                    BindGroupEntry { binding: 8, resource: bg.cands.as_entire_binding() },
                 ],
             ));
             bg.expand_bg = match (&bg.index, settings.indexed) {
@@ -1874,7 +2129,7 @@ fn prepare_clusters(
             bg.dispatch = UVec2::new(gpu.cluster_count.div_ceil(WORKGROUP), n as u32);
             bg.stats_slot = Some(slot);
             slot += 1;
-            meta.slots.push(((did, *key), if shadow { SlotKind::Shadow } else if mirror { SlotKind::Mirror } else { SlotKind::Main }));
+            meta.slots.push(((did, *key), if shadow { SlotKind::Shadow } else if mirror { SlotKind::Mirror } else if vg.hiz_on { SlotKind::MainHiz } else { SlotKind::Main }));
             vg.order.push(*key);
             if kind == ViewKind::Main && !mirror {
                 if st.timing_view.is_none() {
@@ -1888,9 +2143,13 @@ fn prepare_clusters(
         if kind != ViewKind::Main && !vg.order.is_empty() {
             meta.shadow_views += 1;
         }
+        if vg.hiz_on && !vg.order.is_empty() {
+            meta.hiz_views += 1;
+        }
     }
     st.views.retain(|_, v| v.seen == frame);
     meta.timed = st.timing.is_some() && st.timing_view.is_some();
+    meta.hiz_timed = meta.timed && st.timing_view.and_then(|e| st.views.get(&e)).is_some_and(|v| v.hiz_on);
     meta.period_ns = st.timing.as_ref().map_or(0.0, |t| t.period_ns);
 
     // Stats readback: a free ring buffer large enough for this frame's slots (skip the frame if none).
@@ -1947,6 +2206,14 @@ fn new_batch(device: &RenderDevice) -> BatchGpu {
             label: Some("we_clusters_args"),
             size: ARGS_BYTES,
             usage: BufferUsages::STORAGE | BufferUsages::INDIRECT | BufferUsages::COPY_DST | BufferUsages::COPY_SRC,
+            mapped_at_creation: false,
+        }),
+        cands: small("we_clusters_cands"),
+        cands_cap: 0,
+        late_args: device.create_buffer(&BufferDescriptor {
+            label: Some("we_clusters_late_args"),
+            size: 16,
+            usage: BufferUsages::INDIRECT | BufferUsages::COPY_DST,
             mapped_at_creation: false,
         }),
         select_bg: None,
@@ -2008,6 +2275,8 @@ fn new_view_gpu(device: &RenderDevice, kind: ViewKind, frame: u64) -> ViewGpu {
         indexed: true,
         invert: false,
         seen: frame,
+        hiz_on: false,
+        hiz: None,
         selected: AtomicU64::new(0),
         face_views: vec![],
     }
@@ -2034,6 +2303,7 @@ fn view_uniform(
     forward: Vec3,
     bill: Vec4,
     post: [u32; 4],
+    hiz: &HizUniform,
 ) -> Vec<u8> {
     let mut b = Bytes::default();
     b.m4(clip_from_world).v4(lod.eye.extend(1.0)).v4(Vec4::new(lod.proj_scale, lod.viewport_h, lod.znear, threshold.max(0.01)));
@@ -2046,6 +2316,11 @@ fn view_uniform(
     }
     b.v4(forward.extend(0.0)).v4(bill);
     b.u(post[0]).u(post[1]).u(post[2]).u(post[3]);
+    b.m4(&hiz.prev_view).m4(&hiz.cur_view).v4(hiz.prev_proj).v4(hiz.cur_proj);
+    for f in hiz.flags {
+        b.u(f);
+    }
+    b.v4(hiz.size);
     debug_assert_eq!(b.0.len() as u64, VIEW_BYTES);
     b.0
 }
@@ -2182,7 +2457,9 @@ fn encode_select_many(ctx: &mut RenderContext, p: &Pipelines, vgs: &[&ViewGpu], 
 }
 
 /// The draws of one view: clusters (indexed or not) then impostor billboards.
-fn encode_draws<'a>(pass: &mut TrackedRenderPass<'a>, p: &'a Pipelines, vg: &'a ViewGpu, shadow: bool, face: usize) {
+/// `late`: the second draw of occlusion culling (clusters `select_late` found visible; no impostors).
+fn encode_draws<'a>(pass: &mut TrackedRenderPass<'a>, p: &'a Pipelines, vg: &'a ViewGpu, shadow: bool, face: usize, late: bool) {
+    let indexed_args = if late { ARGS_DRAW_LATE } else { ARGS_DRAW_INDEXED };
     // point-light face slot 1..: the same selection drawn with that face's view uniform
     let draw_bg = |b: &'a BatchGpu| if face == 0 { b.draw_bg.as_ref() } else { b.face_draw_bgs.get(face - 1) };
     // Depth pre-pass of the alpha-masked batches (main views).
@@ -2199,7 +2476,7 @@ fn encode_draws<'a>(pass: &mut TrackedRenderPass<'a>, p: &'a Pipelines, vg: &'a 
             if vg.indexed {
                 let Some(index) = b.index.as_ref() else { continue };
                 pass.set_index_buffer(index.slice(..), IndexFormat::Uint32);
-                pass.draw_indexed_indirect(&b.args, ARGS_DRAW_INDEXED);
+                pass.draw_indexed_indirect(&b.args, indexed_args);
             } else {
                 pass.draw_indirect(&b.args, ARGS_DRAW);
             }
@@ -2230,10 +2507,13 @@ fn encode_draws<'a>(pass: &mut TrackedRenderPass<'a>, p: &'a Pipelines, vg: &'a 
         if vg.indexed {
             let Some(index) = b.index.as_ref() else { continue };
             pass.set_index_buffer(index.slice(..), IndexFormat::Uint32);
-            pass.draw_indexed_indirect(&b.args, ARGS_DRAW_INDEXED);
+            pass.draw_indexed_indirect(&b.args, indexed_args);
         } else {
             pass.draw_indirect(&b.args, ARGS_DRAW);
         }
+    }
+    if late {
+        return;
     }
     let k = if shadow { DrawKey::ShadowImpostor } else { DrawKey::Impostor { format: vg.pipeline_key.0, samples: vg.pipeline_key.1 } };
     let Some(pipe) = p.draw.get(&k) else { return };
@@ -2315,7 +2595,7 @@ fn cluster_shadow_cache_pass(
                 multiview_mask: None,
             });
             if !c.gpu.order.is_empty() {
-                encode_draws(&mut pass, p, &c.gpu, true, 0);
+                encode_draws(&mut pass, p, &c.gpu, true, 0, false);
             }
         }
         if *mode == CacheMode::Rebuild && !c.gpu.order.is_empty() {
@@ -2379,7 +2659,7 @@ fn cluster_shadow_pass(
                 occlusion_query_set: None,
                 multiview_mask: None,
             });
-            encode_draws(&mut pass, p, vg, true, face);
+            encode_draws(&mut pass, p, vg, true, face, false);
         }
         // stats of the shared selection: once, after its first draw (the args do not change after select)
         if face == 0 || selected_now {
@@ -2427,13 +2707,146 @@ fn cluster_draw_pass(
         if let Some(viewport) = Viewport::from_viewport_and_override(camera.viewport.as_ref(), resolution_override) {
             pass.set_camera_viewport(&viewport);
         }
-        encode_draws(&mut pass, p, vg, false, 0);
+        encode_draws(&mut pass, p, vg, false, 0, false);
+    }
+    if vg.hiz_on {
+        return; // the late pass finishes the counters
     }
     copy_stats(&mut ctx, &st, vg);
     if let (Some((ri, _, _)), Some(t)) = (st.frame_readback.as_ref(), timed) {
         let rb = &st.readbacks[*ri].buffer;
         let enc = ctx.command_encoder();
         enc.resolve_query_set(&t.queries, 0..4, &t.resolve, 0);
+        enc.copy_buffer_to_buffer(&t.resolve, 0, rb, 0, 32);
+    }
+}
+
+/// Occlusion culling, second half (ADR 0028), after Bevy's opaque pass: rebuild the view's depth pyramid from
+/// this frame's depth (early cluster draw + opaque meshes), test the clusters the early selection deferred
+/// against it and draw the visible ones. The pyramid stays for the next frame's early selection.
+fn cluster_late_pass(
+    view: ViewQuery<(&ExtractedCamera, &ViewTarget, &ViewDepthStencilTexture, Option<&MainPassResolutionOverride>)>,
+    st: Res<ClusterGpu>,
+    mut ctx: RenderContext,
+) {
+    let Some(p) = st.pipelines.as_ref() else { return };
+    let Some(vg) = st.views.get(&view.entity()) else { return };
+    if vg.kind != ViewKind::Main || vg.order.is_empty() || !vg.hiz_on {
+        return;
+    }
+    let (Some(hv), Some(hp)) = (vg.hiz.as_ref(), p.hiz.as_ref()) else { return };
+    let timed = st.timing.as_ref().filter(|_| st.timing_view == Some(view.entity()));
+    let (camera, target, depth, resolution_override) = view.into_inner();
+    let Some(depth_view) = depth.attachment.depth_stencil_views().depth_only_view() else { return };
+    let ms = (depth.texture().sample_count() > 1) as usize;
+    let reduce_bg = {
+        let mut cached = hv.reduce_bg.lock().unwrap_or_else(|e| e.into_inner());
+        match &*cached {
+            Some((id, bg)) if *id == depth_view.id() => bg.clone(),
+            _ => {
+                let bg = ctx.render_device().create_bind_group(
+                    "we_clusters_hiz_reduce_bg",
+                    &hp.reduce_layout[ms],
+                    &[
+                        BindGroupEntry { binding: 0, resource: hv.params.as_entire_binding() },
+                        BindGroupEntry { binding: 1, resource: BindingResource::TextureView(depth_view) },
+                    ],
+                );
+                *cached = Some((depth_view.id(), bg.clone()));
+                bg
+            }
+        }
+    };
+    {
+        let enc = ctx.command_encoder();
+        // pyramid: level 0 from the depth buffer, then 2 × 2 minima
+        let last = hv.mips.len() - 1;
+        for (i, mip) in hv.mips.iter().enumerate() {
+            let mut pass = enc.begin_render_pass(&RenderPassDescriptor {
+                label: Some("we_clusters_hiz"),
+                color_attachments: &[Some(RenderPassColorAttachment {
+                    view: mip,
+                    depth_slice: None,
+                    resolve_target: None,
+                    ops: Operations { load: LoadOp::Clear(Default::default()), store: StoreOp::Store },
+                })],
+                depth_stencil_attachment: None,
+                timestamp_writes: timed.filter(|_| i == 0 || i == last).map(|t| wgpu::RenderPassTimestampWrites {
+                    query_set: &t.queries,
+                    beginning_of_pass_write_index: (i == 0).then_some(4),
+                    end_of_pass_write_index: (i == last).then_some(5),
+                }),
+                occlusion_query_set: None,
+                multiview_mask: None,
+            });
+            if i == 0 {
+                pass.set_pipeline(&hp.reduce[ms]);
+                pass.set_bind_group(0, &reduce_bg, &[]);
+            } else {
+                pass.set_pipeline(&hp.down);
+                pass.set_bind_group(0, &hv.down_bgs[i - 1], &[]);
+            }
+            pass.draw(0..3, 0..1);
+        }
+        // the candidate counts become the indirect dispatch of `select_late`
+        for key in &vg.order {
+            let b = &vg.batches[key];
+            enc.copy_buffer_to_buffer(&b.args, ARGS_DISPATCH_LATE, &b.late_args, 0, 12);
+        }
+        let mut pass = enc.begin_compute_pass(&ComputePassDescriptor {
+            label: Some("we_clusters_select_late"),
+            timestamp_writes: timed.map(|t| wgpu::ComputePassTimestampWrites {
+                query_set: &t.queries,
+                beginning_of_pass_write_index: Some(6),
+                end_of_pass_write_index: None,
+            }),
+        });
+        pass.set_pipeline(&p.select_late);
+        for key in &vg.order {
+            let b = &vg.batches[key];
+            let Some(bg) = b.select_bg.as_ref() else { continue };
+            pass.set_bind_group(0, Some(&**bg), &[]);
+            pass.dispatch_workgroups_indirect(&b.late_args, 0);
+        }
+        pass.set_pipeline(&p.finalize_late);
+        for key in &vg.order {
+            let Some(bg) = vg.batches[key].select_bg.as_ref() else { continue };
+            pass.set_bind_group(0, Some(&**bg), &[]);
+            pass.dispatch_workgroups(1, 1, 1);
+        }
+        pass.set_pipeline(&p.expand);
+        for key in &vg.order {
+            let b = &vg.batches[key];
+            let Some(bg) = b.expand_bg.as_ref() else { continue };
+            pass.set_bind_group(0, Some(&**bg), &[]);
+            pass.dispatch_workgroups_indirect(&b.args, ARGS_DISPATCH_EXPAND);
+        }
+    }
+    hv.built.store(st.frame, Ordering::Relaxed);
+    {
+        let color_attachments = [Some(target.get_color_attachment())];
+        let mut pass = ctx.begin_tracked_render_pass(RenderPassDescriptor {
+            label: Some("we_clusters_draw_late"),
+            color_attachments: &color_attachments,
+            depth_stencil_attachment: Some(depth.get_attachment(StoreOp::Store)),
+            timestamp_writes: timed.map(|t| wgpu::RenderPassTimestampWrites {
+                query_set: &t.queries,
+                beginning_of_pass_write_index: None,
+                end_of_pass_write_index: Some(7),
+            }),
+            occlusion_query_set: None,
+            multiview_mask: None,
+        });
+        if let Some(viewport) = Viewport::from_viewport_and_override(camera.viewport.as_ref(), resolution_override) {
+            pass.set_camera_viewport(&viewport);
+        }
+        encode_draws(&mut pass, p, vg, false, 0, true);
+    }
+    copy_stats(&mut ctx, &st, vg);
+    if let (Some((ri, _, _)), Some(t)) = (st.frame_readback.as_ref(), timed) {
+        let rb = &st.readbacks[*ri].buffer;
+        let enc = ctx.command_encoder();
+        enc.resolve_query_set(&t.queries, 0..8, &t.resolve, 0);
         enc.copy_buffer_to_buffer(&t.resolve, 0, rb, 0, TS_BYTES);
     }
 }
@@ -2458,6 +2871,7 @@ fn map_readback(mut st: ResMut<ClusterGpu>, shared: Res<SharedStats>, #[allow(un
                 shadow_views: meta.shadow_views,
                 shadow_cache_views: meta.cache_modes,
                 indexed: meta.indexed,
+                hiz_views: meta.hiz_views,
                 ..default()
             };
             if let Ok(data) = buffer.slice(0..len).get_mapped_range() {
@@ -2466,6 +2880,10 @@ fn map_readback(mut st: ResMut<ClusterGpu>, shared: Res<SharedStats>, #[allow(un
                     let ms = |a: u64, b: u64| if b > a && b - a < 10_000_000_000 { (b - a) as f32 * meta.period_ns / 1e6 } else { 0.0 };
                     s.gpu_select_ms = ms(ts(0), ts(1));
                     s.gpu_draw_ms = ms(ts(2), ts(3));
+                    if meta.hiz_timed {
+                        s.gpu_hiz_ms = ms(ts(4), ts(5));
+                        s.gpu_late_ms = ms(ts(6), ts(7));
+                    }
                 }
                 let mut need = demand.lock().ok();
                 for (k, (key, main)) in meta.slots.iter().enumerate().take(slots as usize) {
@@ -2474,11 +2892,21 @@ fn map_readback(mut st: ResMut<ClusterGpu>, shared: Res<SharedStats>, #[allow(un
                         u32::from_le_bytes([data[o], data[o + 1], data[o + 2], data[o + 3]]) as u64
                     };
                     match main {
-                        SlotKind::Main => {
+                        SlotKind::Main | SlotKind::MainHiz => {
                             s.clusters_drawn += w(9);
                             s.triangles_drawn += w(19);
                             s.vertices_drawn += w(21);
                             s.impostors_drawn += w(22);
+                            if *main == SlotKind::MainHiz {
+                                // deferred = candidates of the early pass (the counter runs past a full list)
+                                let (deferred, late) = (w(23), w(26));
+                                s.occlusion_tested += w(35) + deferred;
+                                s.occlusion_deferred += deferred;
+                                s.occlusion_late += late;
+                                s.occlusion_culled += deferred.saturating_sub(late);
+                                s.occlusion_culled_triangles += w(27);
+                                s.occlusion_late_triangles += w(28) / 3;
+                            }
                         }
                         SlotKind::Mirror => s.reflection_triangles_drawn += w(19),
                         SlotKind::Shadow => {
@@ -2509,6 +2937,28 @@ fn map_readback(mut st: ResMut<ClusterGpu>, shared: Res<SharedStats>, #[allow(un
     });
     #[cfg(not(target_arch = "wasm32"))]
     let _ = device.poll(PollType::Poll);
+}
+
+/// CPU mirror of the screen bounds in `hiz_test` (select.wgsl): uv rectangle (min, max) of a view-space sphere
+/// (`c.z` = view depth) and the reverse-Z depth of its nearest point; `None` when it reaches the near plane.
+#[cfg(test)]
+fn hiz_rect(c: Vec3, r: f32, znear: f32, proj: Vec4) -> Option<(Vec2, Vec2, f32)> {
+    let near_depth = c.z - r;
+    if near_depth <= znear {
+        return None;
+    }
+    let czr2 = c.z * c.z - r * r;
+    let vx = (c.x * c.x + czr2).sqrt();
+    let vy = (c.y * c.y + czr2).sqrt();
+    let min_x = (vx * c.x - r * c.z) / (vx * c.z + r * c.x);
+    let max_x = (vx * c.x + r * c.z) / (vx * c.z - r * c.x);
+    let min_y = (vy * c.y - r * c.z) / (vy * c.z + r * c.y);
+    let max_y = (vy * c.y + r * c.z) / (vy * c.z - r * c.y);
+    Some((
+        Vec2::new(min_x * proj.x, -max_y * proj.y) * 0.5 + 0.5,
+        Vec2::new(max_x * proj.x, -min_y * proj.y) * 0.5 + 0.5,
+        proj.z + proj.w / near_depth,
+    ))
 }
 
 /// CPU mirror of `cube_face_uv` in draw.wgsl (face index, uv) — the unit test checks it against Bevy's face views.
@@ -2560,6 +3010,58 @@ mod tests {
         }
     }
 
+    /// The sphere bounds of the occlusion test contain every point of the sphere (uv and depth) under Bevy's
+    /// perspective projection, and are tight (some point of the sphere comes close to each side).
+    #[test]
+    fn hiz_rect_bounds_the_sphere() {
+        let near = 0.1;
+        let clip_from_view = bevy::math::proj::perspective_infinite_reverse(1.1, 16.0 / 9.0, near);
+        let proj = Vec4::new(clip_from_view.col(0).x, clip_from_view.col(1).y, -clip_from_view.col(2).z, clip_from_view.col(3).z);
+        let mut seed = 11u32;
+        let mut rnd = || {
+            seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+            (seed >> 8) as f32 / (1 << 24) as f32
+        };
+        let mut tested = 0;
+        for _ in 0..400 {
+            let depth = 0.3 + rnd() * 60.0;
+            let c = Vec3::new((rnd() - 0.5) * 2.0 * depth, (rnd() - 0.5) * 1.2 * depth, depth);
+            let r = 0.05 + rnd() * depth * 0.6;
+            let Some((lo, hi, z)) = hiz_rect(c, r, near, proj) else {
+                assert!(c.z - r <= near);
+                continue;
+            };
+            tested += 1;
+            let size = hi - lo;
+            let (mut slack_lo, mut slack_hi) = (Vec2::splat(f32::MAX), Vec2::splat(f32::MAX));
+            for i in 0..4000 {
+                // Fibonacci sphere
+                let y = 1.0 - 2.0 * (i as f32 + 0.5) / 4000.0;
+                let a = i as f32 * 2.399963;
+                let d = Vec3::new((1.0 - y * y).sqrt() * a.cos(), y, (1.0 - y * y).sqrt() * a.sin());
+                let pv = c + d * r; // z = depth; Bevy's view space looks down -z
+                let clip = clip_from_view * Vec4::new(pv.x, pv.y, -pv.z, 1.0);
+                let ndc = clip.truncate() / clip.w;
+                let uv = Vec2::new(ndc.x, -ndc.y) * 0.5 + 0.5;
+                let eps = size * 1e-3 + 1e-5;
+                assert!(uv.cmpge(lo - eps).all() && uv.cmple(hi + eps).all(), "c {c} r {r}: uv {uv} outside {lo}..{hi}");
+                assert!(ndc.z <= z * (1.0 + 1e-5), "c {c} r {r}: depth {} nearer than {z}", ndc.z);
+                slack_lo = slack_lo.min((uv - lo) / size);
+                slack_hi = slack_hi.min((hi - uv) / size);
+            }
+            assert!(slack_lo.max_element() < 0.05 && slack_hi.max_element() < 0.05, "c {c} r {r}: loose bounds {slack_lo} {slack_hi}");
+        }
+        assert!(tested > 200);
+    }
+
+    #[test]
+    fn hiz_sizes() {
+        assert_eq!(hiz_size(UVec2::new(1075, 497)), UVec2::new(512, 128));
+        assert_eq!(hiz_size(UVec2::new(3456, 2000)), UVec2::new(512, 512));
+        assert_eq!(hiz_size(UVec2::new(640, 360)), UVec2::new(256, 128));
+        assert_eq!(hiz_size(UVec2::new(1, 1)), UVec2::new(32, 32));
+    }
+
     fn validate(label: &str, src: &str) {
         let module = naga::front::wgsl::parse_str(src).unwrap_or_else(|e| panic!("{label}: {}", e.emit_to_string(src)));
         naga::valid::Validator::new(naga::valid::ValidationFlags::all(), naga::valid::Capabilities::empty())
@@ -2572,6 +3074,9 @@ mod tests {
     fn shaders_validate() {
         validate("select", SELECT_WGSL);
         validate("expand", EXPAND_WGSL);
+        validate("hiz", &hiz_wgsl(false));
+        validate("hiz multisampled", &hiz_wgsl(true));
+        assert!(hiz_wgsl(true).contains("textureNumSamples") && !hiz_wgsl(false).contains("textureNumSamples"));
         validate("draw", DRAW_WGSL);
         validate("draw triplanar", &DRAW_WGSL.replacen("const TRIPLANAR: bool = false;", "const TRIPLANAR: bool = true;", 1));
         // WE-0002: no texture/sampler handle bound to a `let`.
