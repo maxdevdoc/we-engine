@@ -1,0 +1,31 @@
+[package]
+name = "pointlab"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[package.metadata.we]
+poses = "inside,outside,door"
+
+[dependencies]
+we = { path = "../../crates/we" }
+bevy = { version = "=0.20.1", default-features = false }
+
+[workspace]
+
+[profile.dev.package."*"]
+opt-level = 2
+
+[profile.release]
+opt-level = "z"
+lto = "off"
+codegen-units = 1
+strip = false
+panic = "abort"
+
+[profile.web-fast]
+inherits = "release"
+opt-level = "s"
+lto = "off"
+codegen-units = 16
+incremental = true

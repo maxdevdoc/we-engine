@@ -1,0 +1,13 @@
+[package]
+name = "we-doc-examples"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+publish = false
+description = "Compiles every ```rust block of llms.txt and docs/agent-guide.md (and the `we new` template) against the we facade (goal C9: examples are tests)"
+
+[dependencies]
+# audio: the template plays procedural sounds; same feature set as examples/walker-template (one Bevy build)
+we = { path = "../we", features = ["audio"] }
+# no features: only for `#[derive(Component)]` / `#[derive(Resource)]` paths, like a `we new` game
+bevy = { version = "=0.20.1", default-features = false }

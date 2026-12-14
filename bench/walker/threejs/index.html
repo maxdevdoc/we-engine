@@ -1,0 +1,57 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover" />
+  <meta name="theme-color" content="#05070b" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="Night Walk" />
+  <link rel="apple-touch-icon" href="/icons/icon-180.png" />
+  <link rel="icon" href="/icons/icon-192.png" />
+  <title>Night Walk — Bright Falls</title>
+  <style>
+    html, body { margin: 0; height: 100%; background: #000; overflow: hidden; overscroll-behavior: none; touch-action: none; -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
+    body { font: 14px/1.4 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; color: #cfd6e0; }
+    #c { position: fixed; inset: 0; display: block; }
+    .overlay { position: fixed; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 14px; background: #030406; transition: opacity .6s; z-index: 10; }
+    .overlay.hidden { opacity: 0; pointer-events: none; }
+    #loading .title, #start .title { font-size: 22px; letter-spacing: .3em; text-transform: uppercase; color: #e8e2d4; }
+    #loading .track { width: 220px; height: 2px; background: #1a1d22; }
+    #bar { height: 100%; width: 0; background: #d9b77a; transition: width .2s; }
+    #loading .label { font-size: 12px; color: #6d7480; letter-spacing: .1em; }
+    #start { background: rgba(0,0,0,.45); cursor: pointer; }
+    #start .hint { text-align: center; color: #9aa3ae; font-size: 13px; }
+    .touch #start .desk, body:not(.touch) #start .mob { display: none; }
+    #stats { position: fixed; left: 8px; top: calc(8px + env(safe-area-inset-top)); white-space: pre; font: 11px/1.35 ui-monospace, Menlo, monospace; color: #9fe39f; background: rgba(0,0,0,.45); padding: 6px 8px; display: none; z-index: 5; pointer-events: none; }
+    #ui { position: fixed; inset: 0; pointer-events: none; z-index: 4; }
+    #stick { position: fixed; width: 110px; height: 110px; margin: -55px 0 0 -55px; border-radius: 50%; border: 1.5px solid rgba(255,255,255,.25); display: none; }
+    #knob { position: absolute; left: 50%; top: 50%; width: 46px; height: 46px; border-radius: 50%; background: rgba(255,255,255,.22); transform: translate(-50%,-50%); }
+    #lightBtn { position: fixed; right: calc(22px + env(safe-area-inset-right)); bottom: calc(26px + env(safe-area-inset-bottom)); width: 64px; height: 64px; border-radius: 50%; border: 1.5px solid rgba(255,255,255,.3); background: rgba(0,0,0,.25); color: #eee; font-size: 26px; display: none; align-items: center; justify-content: center; pointer-events: auto; }
+    .touch #lightBtn { display: flex; }
+    #cross { position: fixed; left: 50%; top: 50%; width: 3px; height: 3px; margin: -1.5px; border-radius: 50%; background: rgba(255,255,255,.35); display: none; }
+    .locked #cross { display: block; }
+  </style>
+</head>
+<body>
+  <canvas id="c"></canvas>
+  <div id="ui">
+    <div id="stick"><div id="knob"></div></div>
+    <div id="lightBtn" aria-label="flashlight">&#128294;</div>
+    <div id="cross"></div>
+  </div>
+  <div id="stats"></div>
+  <div id="start" class="overlay hidden">
+    <div class="title">Night Walk</div>
+    <div class="hint desk">Клик — начать · WASD — идти · мышь — смотреть<br />Shift — бег · F — фонарик · P — статистика</div>
+    <div class="hint mob">Левый палец — идти · правый — смотреть<br />кнопка справа — фонарик</div>
+  </div>
+  <div id="loading" class="overlay">
+    <div class="title">Night Walk</div>
+    <div class="track"><div id="bar"></div></div>
+    <div class="label">loading</div>
+  </div>
+  <script type="module" src="/src/main.ts"></script>
+</body>
+</html>

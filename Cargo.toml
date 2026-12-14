@@ -1,0 +1,80 @@
+[workspace]
+resolver = "3"
+members = ["spikes/bevy-web", "spikes/cluster-forest", "spikes/governor-demo", "spikes/night-light", "spikes/physics", "spikes/reflect", "spikes/ocean", "crates/we-cli", "crates/we-mcp", "crates/we-cluster", "crates/we-clusters-bevy", "crates/we-snapshot", "crates/we-compat", "crates/we-quality", "crates/we-light", "crates/we-physics", "crates/we-probes", "crates/we", "crates/we-doc-examples", "examples/walker-template"]
+
+# ONE Bevy feature set for every crate (docs/decisions/0010-release-build.md). Cargo builds Bevy once per distinct
+# feature set, and with per-crate lists every `-p` combination (we, cluster-forest, governor-demo, tests...) was a
+# different union -> a full Bevy rebuild. Crates write `bevy = { workspace = true }` and add NO features; opt-in
+# extras live behind crate features (`we/gltf`, `we-light/pcss`, `bevy-web-spike/full`).
+# The list is what the engine uses at runtime (measured for size in 0010; 0002 for the method):
+# no bevy_text, bevy_gltf, animation, gizmos, anti_alias (SMAA/TAA/FXAA), bevy_state, hdr, reflect_auto_register.
+[workspace.dependencies]
+bevy = { version = "=0.20.1", default-features = false, features = [
+  "std", "async_executor", "bevy_asset", "bevy_log",
+  "bevy_render", "bevy_core_pipeline", "bevy_pbr", "bevy_light", "bevy_camera", "bevy_color",
+  "bevy_image", "bevy_mesh", "bevy_shader", "bevy_material", "bevy_window", "bevy_winit",
+  # we-quality's resolution upscale pass (Camera2d + Sprite)
+  "bevy_sprite", "bevy_sprite_render",
+  # default Tonemapping (TonyMcMapface) needs its LUT (KTX2 + zstd); png: impostor atlases, icons
+  "tonemapping_luts", "ktx2", "zstd_rust", "png",
+  # we-light: flashlight cookie; bloom for night scenes (night-light, Bloom on the camera)
+  "pbr_light_textures", "bevy_post_process",
+  "web", "webgpu", "touch", "mouse", "keyboard",
+] }
+
+[workspace.package]
+edition = "2024"
+license = "MIT OR Apache-2.0"
+
+[profile.release]
+opt-level = "z"  # −11 % brotli к "s" (docs/decisions/0002-wasm-size.md); проверить кадр на iPhone
+# No LTO: with the unified Bevy feature set (89e3ae8), fat or thin LTO made the render world 3-4x slower on the web
+# (Mac Chrome: cluster prepare 0.8 -> 5.9 ms, CPU/frame 3.8 -> 14 ms; iPhone 11: 7 -> 24 ms) for a 3 % smaller
+# wasm. Measured matrix in docs/decisions/0015-release-cpu.md.
+lto = "off"
+codegen-units = 1
+strip = false  # wasm-bindgen needs the target-features section; tools/build-web.sh strips after wasm-opt
+panic = "abort"
+
+[profile.dev.package."*"]
+opt-level = 2
+# FLIP over 640×360 frames in the debug `we`/`we-mcp` binaries (`we snapshot`, `we report --profile`): ~20× faster.
+[profile.dev.package.we-snapshot]
+opt-level = 3
+
+# The offline cluster builder is CPU-heavy (millions of triangles): optimize for speed, not size.
+[profile.release.package.we-cluster]
+opt-level = 3
+[profile.release.package.meshopt]
+opt-level = 3
+
+# The offline light baker (CPU ray tracing) is unusable at opt-level 0.
+[profile.dev.package.we-light]
+opt-level = 3
+[profile.release.package.we-light]
+opt-level = 3
+[profile.dev.package.we-probes]
+opt-level = 3
+
+# Physics step is numeric CPU code on the main thread: speed over size for the solver crates
+# (docs/decisions/0013-physics.md: Oz vs O3 — step ms and brotli cost).
+[profile.release.package.we-physics]
+opt-level = 3
+
+# Iteration builds for the web (`we build web`, the default): optimized like release but without LTO, many codegen
+# units and incremental: rebuilds after a game edit take seconds-minutes instead of the fat-LTO tens of minutes.
+# Shipping numbers and sizes come from `we build web --release`.
+[profile.web-fast]
+inherits = "release"
+opt-level = "s"
+lto = "off"
+codegen-units = 16
+incremental = true
+
+# Native measurement iterations (release minus fat LTO): `--profile native-fast`. Shipping numbers use --release.
+[profile.native-fast]
+inherits = "release"
+opt-level = 3
+lto = "off"
+codegen-units = 16
+strip = false

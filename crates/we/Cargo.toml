@@ -1,0 +1,35 @@
+[package]
+name = "we"
+version = "0.1.0"
+edition.workspace = true
+license = "MIT OR Apache-2.0"
+publish = false
+description = "we facade: one prelude for agent-written games (WePlugins, walker, clusters, quality, physics, report, snapshots)"
+
+[features]
+default = ["physics"]
+# Rapier rigid bodies + XPBD deformables (we-physics). Costs ~0.42 MB brotli of the 4 MB core budget
+# (docs/decisions/0013-physics.md); a game without physics: `we = { path = "...", default-features = false }`
+# (Body/PhysMaterial still compile but nothing simulates).
+physics = []
+# Runtime glTF loading (scenes/meshes from .glb). Off: the engine path is offline `we-cluster build model.glb`
+# -> .wecl. Costs ~0.3 MB code (+ a separate Bevy build, since the feature set changes); docs/decisions/0010.
+gltf = ["bevy/bevy_gltf", "bevy/bevy_mikktspace"]
+# Procedural sound (`Sounds`, `SoundKind`): Bevy audio -> rodio -> cpal (WebAudio on the web). No codecs: sounds are
+# synthesized. Costs a separate Bevy build (feature set changes) and wasm size (see docs/decisions/0014-facade-fixes.md).
+audio = ["bevy/bevy_audio"]
+
+[dependencies]
+# Feature set: [workspace.dependencies] in the root Cargo.toml (one set for all crates -> one Bevy build).
+bevy = { workspace = true }
+serde_json = "1"
+we-compat = { path = "../we-compat" }
+we-light = { path = "../we-light" }
+we-physics = { path = "../we-physics" }
+we-probes = { path = "../we-probes" }
+we-clusters-bevy = { path = "../we-clusters-bevy" }
+we-quality = { path = "../we-quality" }
+we-snapshot = { path = "../we-snapshot" }
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+wasm-bindgen = "=0.2.130"

@@ -1,0 +1,13 @@
+[package]
+name = "we-physics"
+version = "0.0.0"
+edition.workspace = true
+license.workspace = true
+publish = false
+description = "we physics: PhysMaterial presets, Rapier rigid bodies, own XPBD deformables (lattice-embedded meshes, cloth), governor knobs"
+
+[dependencies]
+bevy = { workspace = true }
+rapier3d = { version = "0.36.1", default-features = false, features = ["dim3", "f32", "std"] }
+serde_json = "1"
+we-quality = { path = "../we-quality" }

@@ -1,0 +1,18 @@
+[package]
+name = "we-clusters-bevy"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+publish = false
+description = "Bevy 0.20 plugin: GPU cluster LOD runtime for .wecl assets (compute cut + frustum cull -> drawIndirect), WebGPU-safe"
+
+[dependencies]
+bevy = { workspace = true }
+# GPU stage markers (`GpuMarkSystems`): the shadow cache and cluster shadow passes land in the `pre` (shadow) stage.
+we-quality = { path = "../we-quality" }
+# Same wgpu as Bevy 0.20.1 (already in the lock), only for types Bevy does not re-export (timestamp query sets).
+wgpu = { version = "30", default-features = false }
+
+[dev-dependencies]
+# WGSL validation of the cluster shaders in tests (same naga as wgpu 30, same features as we-compat).
+naga = { version = "=30.0.2", features = ["wgsl-in"] }

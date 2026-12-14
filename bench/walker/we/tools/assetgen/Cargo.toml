@@ -1,0 +1,11 @@
+[package]
+name = "assetgen"
+version = "0.1.0"
+edition = "2024"
+publish = false
+description = "Procedural (CC0, generated in code) meshes for Nightwalk -> .glb, then we-cluster build -> .wecl"
+
+[workspace]
+
+[profile.dev]
+opt-level = 3

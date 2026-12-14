@@ -1,0 +1,3 @@
+[build]
+# Relative to this game: keeps builds of this checkout separate (shared target dirs mixed builds between branches).
+target-dir = "target"

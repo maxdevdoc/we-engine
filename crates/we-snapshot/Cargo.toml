@@ -1,0 +1,16 @@
+[package]
+name = "we-snapshot"
+version = "0.0.0"
+edition.workspace = true
+# Own code MIT OR Apache-2.0; src/flip.rs is a port of NVlabs/flip (BSD-3-Clause, notice kept in the file).
+license = "(MIT OR Apache-2.0) AND BSD-3-Clause"
+publish = false
+description = "Deterministic frame snapshots for we: PNG I/O and perceptual diff (NVIDIA FLIP LDR port, PSNR)"
+
+[dependencies]
+# default-features = false: same feature set as Bevy's png (image), else -p combos rebuild Bevy (decision 0010).
+png = { version = "0.18", default-features = false }
+
+[[bin]]
+name = "we-diff"
+path = "src/bin/we-diff.rs"

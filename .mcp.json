@@ -1,0 +1,9 @@
+{
+  "mcpServers": {
+    "we": {
+      "command": "sh",
+      "args": ["-c", "cargo build -q --locked -p we-mcp 1>&2 && exec ./target/debug/we-mcp"],
+      "env": {}
+    }
+  }
+}

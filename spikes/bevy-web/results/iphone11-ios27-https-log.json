@@ -1,0 +1,826 @@
+[
+ {
+  "ts": 1797110751669,
+  "error": "RuntimeError: Unreachable code should not be executed (evaluating 'wasm.__wasm_bindgen_func_elem_81243(arg0, arg1, arg2)')",
+  "webgpu": false,
+  "dpr": 2,
+  "wasm_bytes": 0
+ },
+ {
+  "ts": 1797110996081,
+  "stage": "boot",
+  "t": 2,
+  "secure": true,
+  "gpu": true
+ },
+ {
+  "ts": 1797110996148,
+  "stage": "adapter",
+  "t": 8,
+  "features": [
+   "depth-clip-control",
+   "depth32float-stencil8",
+   "timestamp-query",
+   "texture-compression-etc2",
+   "texture-compression-astc",
+   "texture-compression-astc-sliced-3d",
+   "indirect-first-instance",
+   "shader-f16",
+   "rg11b10ufloat-renderable",
+   "bgra8unorm-storage",
+   "float32-blendable",
+   "clip-distances",
+   "primitive-index",
+   "float16-renderable",
+   "float32-renderable",
+   "core-features-and-limits",
+   "texture-formats-tier1",
+   "texture-formats-tier2"
+  ],
+  "limits": {
+   "maxTextureDimension2D": 16384,
+   "maxStorageBuffersPerShaderStage": 44,
+   "maxComputeWorkgroupStorageSize": 32768,
+   "maxBufferSize": 715827880,
+   "maxStorageBufferBindingSize": 715827880,
+   "maxColorAttachments": 8
+  },
+  "info": {
+   "vendor": "apple",
+   "architecture": "apple"
+  }
+ },
+ {
+  "ts": 1797110996163,
+  "stage": "js-loaded",
+  "t": 113
+ },
+ {
+  "ts": 1797110998292,
+  "stage": "wasm-init-returned",
+  "t": 2184
+ },
+ {
+  "ts": 1797111069071,
+  "stage": "boot",
+  "t": 1,
+  "secure": true,
+  "gpu": true
+ },
+ {
+  "ts": 1797111069185,
+  "stage": "adapter",
+  "t": 3,
+  "features": [
+   "depth-clip-control",
+   "depth32float-stencil8",
+   "timestamp-query",
+   "texture-compression-etc2",
+   "texture-compression-astc",
+   "texture-compression-astc-sliced-3d",
+   "indirect-first-instance",
+   "shader-f16",
+   "rg11b10ufloat-renderable",
+   "bgra8unorm-storage",
+   "float32-blendable",
+   "clip-distances",
+   "primitive-index",
+   "float16-renderable",
+   "float32-renderable",
+   "core-features-and-limits",
+   "texture-formats-tier1",
+   "texture-formats-tier2"
+  ],
+  "limits": {
+   "maxTextureDimension2D": 16384,
+   "maxStorageBuffersPerShaderStage": 44,
+   "maxComputeWorkgroupStorageSize": 32768,
+   "maxBufferSize": 715827880,
+   "maxStorageBufferBindingSize": 715827880,
+   "maxColorAttachments": 8
+  },
+  "info": {
+   "vendor": "apple",
+   "architecture": "apple"
+  }
+ },
+ {
+  "ts": 1797111069232,
+  "stage": "js-loaded",
+  "t": 146
+ },
+ {
+  "ts": 1797111072054,
+  "stage": "wasm-init-returned",
+  "t": 2988
+ },
+ {
+  "ts": 1797111072120,
+  "stage": "device",
+  "t": 2991,
+  "requiredFeatures": [
+   "depth-clip-control",
+   "depth32float-stencil8",
+   "texture-compression-etc2",
+   "texture-compression-astc",
+   "texture-compression-astc-sliced-3d",
+   "timestamp-query",
+   "indirect-first-instance",
+   "shader-f16",
+   "rg11b10ufloat-renderable",
+   "bgra8unorm-storage",
+   "float32-blendable",
+   "clip-distances"
+  ]
+ },
+ {
+  "ts": 1797111072535,
+  "stage": "gpu-error",
+  "t": 3457,
+  "error": "Fragment module is invalid"
+ },
+ {
+  "ts": 1797111074092,
+  "stage": "heartbeat",
+  "t": 5004,
+  "raf": 3,
+  "canvas": [
+   828,
+   1500
+  ]
+ },
+ {
+  "ts": 1797111079110,
+  "stage": "heartbeat",
+  "t": 10004,
+  "raf": 3,
+  "canvas": [
+   828,
+   1500
+  ]
+ },
+ {
+  "ts": 1797111084121,
+  "stage": "heartbeat",
+  "t": 15005,
+  "raf": 3,
+  "canvas": [
+   828,
+   1500
+  ]
+ },
+ {
+  "ts": 1797111089097,
+  "stage": "heartbeat",
+  "t": 20006,
+  "raf": 3,
+  "canvas": [
+   828,
+   1500
+  ]
+ },
+ {
+  "ts": 1797111094128,
+  "stage": "heartbeat",
+  "t": 25007,
+  "raf": 3,
+  "canvas": [
+   828,
+   1500
+  ]
+ },
+ {
+  "ts": 1797111099125,
+  "stage": "heartbeat",
+  "t": 30008,
+  "raf": 3,
+  "canvas": [
+   828,
+   1500
+  ]
+ },
+ {
+  "ts": 1797111121473,
+  "stage": "boot",
+  "t": 1,
+  "secure": true,
+  "gpu": true
+ },
+ {
+  "ts": 1797111121521,
+  "stage": "adapter",
+  "t": 4,
+  "features": [
+   "depth-clip-control",
+   "depth32float-stencil8",
+   "timestamp-query",
+   "texture-compression-etc2",
+   "texture-compression-astc",
+   "texture-compression-astc-sliced-3d",
+   "indirect-first-instance",
+   "shader-f16",
+   "rg11b10ufloat-renderable",
+   "bgra8unorm-storage",
+   "float32-blendable",
+   "clip-distances",
+   "primitive-index",
+   "float16-renderable",
+   "float32-renderable",
+   "core-features-and-limits",
+   "texture-formats-tier1",
+   "texture-formats-tier2"
+  ],
+  "limits": {
+   "maxTextureDimension2D": 16384,
+   "maxStorageBuffersPerShaderStage": 44,
+   "maxComputeWorkgroupStorageSize": 32768,
+   "maxBufferSize": 715827880,
+   "maxStorageBufferBindingSize": 715827880,
+   "maxColorAttachments": 8
+  },
+  "info": {
+   "vendor": "apple",
+   "architecture": "apple"
+  }
+ },
+ {
+  "ts": 1797111121552,
+  "stage": "js-loaded",
+  "t": 114
+ },
+ {
+  "ts": 1797111123365,
+  "stage": "wasm-init-returned",
+  "t": 1912
+ },
+ {
+  "ts": 1797111123411,
+  "stage": "device",
+  "t": 1915,
+  "requiredFeatures": [
+   "depth-clip-control",
+   "depth32float-stencil8",
+   "texture-compression-etc2",
+   "texture-compression-astc",
+   "texture-compression-astc-sliced-3d",
+   "timestamp-query",
+   "indirect-first-instance",
+   "shader-f16",
+   "rg11b10ufloat-renderable",
+   "bgra8unorm-storage",
+   "float32-blendable",
+   "clip-distances"
+  ]
+ },
+ {
+  "ts": 1797111123896,
+  "stage": "shader-error",
+  "t": 2429,
+  "id": 17,
+  "label": "",
+  "msgs": [
+   "366:9 'texture_2d<f32>' cannot be used as the type of a 'let'"
+  ],
+  "ctx": "    var uv = (uv_transform * vec3(in.uv, 1.0)).xy;\n    var uv_b = uv;\n    if ((flags & _1bevy_pbr_render__1pbr_types__6STANDARD_MATERIAL_FLAGS_BASE_COLOR_TEXTURE_BIT) != 0u) {\n        let texture = _1bevy_pbr_render__1pbr_bindings__2base_color_texture;\n        let sampler_ = _1bevy_pbr_render__1pbr_bindings__2base_color_sampler;\n        let coords = uv;",
+  "len": 83137
+ },
+ {
+  "ts": 1797111123944,
+  "stage": "gpu-error",
+  "t": 2430,
+  "error": "Fragment module is invalid"
+ },
+ {
+  "ts": 1797111126472,
+  "stage": "heartbeat",
+  "t": 5004,
+  "raf": 3,
+  "canvas": [
+   828,
+   1500
+  ]
+ },
+ {
+  "ts": 1797111131483,
+  "stage": "heartbeat",
+  "t": 10005,
+  "raf": 3,
+  "canvas": [
+   828,
+   1500
+  ]
+ },
+ {
+  "ts": 1797111136479,
+  "stage": "heartbeat",
+  "t": 15006,
+  "raf": 3,
+  "canvas": [
+   828,
+   1500
+  ]
+ },
+ {
+  "ts": 1797111141492,
+  "stage": "heartbeat",
+  "t": 20007,
+  "raf": 3,
+  "canvas": [
+   828,
+   1500
+  ]
+ },
+ {
+  "ts": 1797111146473,
+  "stage": "heartbeat",
+  "t": 25008,
+  "raf": 3,
+  "canvas": [
+   828,
+   1500
+  ]
+ },
+ {
+  "ts": 1797111151472,
+  "stage": "heartbeat",
+  "t": 30009,
+  "raf": 3,
+  "canvas": [
+   828,
+   1500
+  ]
+ },
+ {
+  "ts": 1797111190185,
+  "stage": "boot",
+  "t": 2,
+  "secure": true,
+  "gpu": true
+ },
+ {
+  "ts": 1797111190251,
+  "stage": "adapter",
+  "t": 4,
+  "features": [
+   "depth-clip-control",
+   "depth32float-stencil8",
+   "timestamp-query",
+   "texture-compression-etc2",
+   "texture-compression-astc",
+   "texture-compression-astc-sliced-3d",
+   "indirect-first-instance",
+   "shader-f16",
+   "rg11b10ufloat-renderable",
+   "bgra8unorm-storage",
+   "float32-blendable",
+   "clip-distances",
+   "primitive-index",
+   "float16-renderable",
+   "float32-renderable",
+   "core-features-and-limits",
+   "texture-formats-tier1",
+   "texture-formats-tier2"
+  ],
+  "limits": {
+   "maxTextureDimension2D": 16384,
+   "maxStorageBuffersPerShaderStage": 44,
+   "maxComputeWorkgroupStorageSize": 32768,
+   "maxBufferSize": 715827880,
+   "maxStorageBufferBindingSize": 715827880,
+   "maxColorAttachments": 8
+  },
+  "info": {
+   "vendor": "apple",
+   "architecture": "apple"
+  }
+ },
+ {
+  "ts": 1797111190287,
+  "stage": "js-loaded",
+  "t": 108
+ },
+ {
+  "ts": 1797111191682,
+  "stage": "wasm-init-returned",
+  "t": 1494
+ },
+ {
+  "ts": 1797111191746,
+  "stage": "device",
+  "t": 1497,
+  "requiredFeatures": [
+   "depth-clip-control",
+   "depth32float-stencil8",
+   "texture-compression-etc2",
+   "texture-compression-astc",
+   "texture-compression-astc-sliced-3d",
+   "timestamp-query",
+   "indirect-first-instance",
+   "shader-f16",
+   "rg11b10ufloat-renderable",
+   "bgra8unorm-storage",
+   "float32-blendable",
+   "clip-distances"
+  ]
+ },
+ {
+  "ts": 1797111192200,
+  "stage": "shader-error",
+  "t": 1943,
+  "id": 17,
+  "label": "",
+  "msgs": [
+   "272:9 'texture_2d<f32>' cannot be used as the type of a 'let'"
+  ],
+  "ctx": "    var uv = (uv_transform * vec3(in.uv, 1.0)).xy;\n    var uv_b = uv;\n    if ((flags & _1bevy_pbr_render__1pbr_types__6STANDARD_MATERIAL_FLAGS_BASE_COLOR_TEXTURE_BIT) != 0u) {\n        let texture = _1bevy_pbr_render__1pbr_bindings__2base_color_texture;\n        let sampler_ = _1bevy_pbr_render__1pbr_bindings__2base_color_sampler;\n        let coords = uv;",
+  "len": 83137
+ },
+ {
+  "ts": 1797111192257,
+  "stage": "gpu-error",
+  "t": 1944,
+  "error": "Fragment module is invalid"
+ },
+ {
+  "ts": 1797111195265,
+  "stage": "heartbeat",
+  "t": 5005,
+  "fixed": 0,
+  "raf": 3,
+  "canvas": [
+   828,
+   1500
+  ]
+ },
+ {
+  "ts": 1797111200260,
+  "stage": "heartbeat",
+  "t": 10005,
+  "fixed": 0,
+  "raf": 3,
+  "canvas": [
+   828,
+   1500
+  ]
+ },
+ {
+  "ts": 1797111205214,
+  "stage": "heartbeat",
+  "t": 15006,
+  "fixed": 0,
+  "raf": 3,
+  "canvas": [
+   828,
+   1500
+  ]
+ },
+ {
+  "ts": 1797111210233,
+  "stage": "heartbeat",
+  "t": 20007,
+  "fixed": 0,
+  "raf": 3,
+  "canvas": [
+   828,
+   1500
+  ]
+ },
+ {
+  "ts": 1797111215209,
+  "stage": "heartbeat",
+  "t": 25009,
+  "fixed": 0,
+  "raf": 3,
+  "canvas": [
+   828,
+   1500
+  ]
+ },
+ {
+  "ts": 1797111220314,
+  "stage": "heartbeat",
+  "t": 30009,
+  "fixed": 0,
+  "raf": 3,
+  "canvas": [
+   828,
+   1500
+  ]
+ },
+ {
+  "ts": 1797111237255,
+  "stage": "boot",
+  "t": 5,
+  "secure": true,
+  "gpu": true
+ },
+ {
+  "ts": 1797111237330,
+  "stage": "adapter",
+  "t": 8,
+  "features": [
+   "depth-clip-control",
+   "depth32float-stencil8",
+   "timestamp-query",
+   "texture-compression-etc2",
+   "texture-compression-astc",
+   "texture-compression-astc-sliced-3d",
+   "indirect-first-instance",
+   "shader-f16",
+   "rg11b10ufloat-renderable",
+   "bgra8unorm-storage",
+   "float32-blendable",
+   "clip-distances",
+   "primitive-index",
+   "float16-renderable",
+   "float32-renderable",
+   "core-features-and-limits",
+   "texture-formats-tier1",
+   "texture-formats-tier2"
+  ],
+  "limits": {
+   "maxTextureDimension2D": 16384,
+   "maxStorageBuffersPerShaderStage": 44,
+   "maxComputeWorkgroupStorageSize": 32768,
+   "maxBufferSize": 715827880,
+   "maxStorageBufferBindingSize": 715827880,
+   "maxColorAttachments": 8
+  },
+  "info": {
+   "vendor": "apple",
+   "architecture": "apple"
+  }
+ },
+ {
+  "ts": 1797111237375,
+  "stage": "js-loaded",
+  "t": 129
+ },
+ {
+  "ts": 1797111238590,
+  "stage": "wasm-init-returned",
+  "t": 1331
+ },
+ {
+  "ts": 1797111238675,
+  "stage": "device",
+  "t": 1334,
+  "requiredFeatures": [
+   "depth-clip-control",
+   "depth32float-stencil8",
+   "texture-compression-etc2",
+   "texture-compression-astc",
+   "texture-compression-astc-sliced-3d",
+   "timestamp-query",
+   "indirect-first-instance",
+   "shader-f16",
+   "rg11b10ufloat-renderable",
+   "bgra8unorm-storage",
+   "float32-blendable",
+   "clip-distances"
+  ]
+ },
+ {
+  "ts": 1797111244730,
+  "stage": "heartbeat",
+  "t": 7485,
+  "fixed": 8,
+  "raf": 3,
+  "canvas": [
+   828,
+   1500
+  ]
+ },
+ {
+  "ts": 1797111249733,
+  "stage": "heartbeat",
+  "t": 12486,
+  "fixed": 8,
+  "raf": 304,
+  "canvas": [
+   828,
+   1500
+  ]
+ },
+ {
+  "ts": 1797111250188,
+  "adapter": "AdapterInfo { name: \"apple\", vendor: 0, device: 0, device_type: Other, device_pci_bus_id: \"\", driver: \"\", driver_info: \"\", backend: BrowserWebGpu, subgroup_min_size: 0, subgroup_max_size: 0, transient_saves_memory: None, limit_bucket: None }",
+  "frame_ms_max": 18,
+  "frame_ms_p50": 17,
+  "frame_ms_p95": 17,
+  "frames": 300,
+  "physical": [
+   828,
+   1500
+  ],
+  "scale_factor": 2,
+  "first_frame_ms": 1351,
+  "webgpu": true,
+  "dpr": 2,
+  "wasm_bytes": 4280428,
+  "load_ms": 1332
+ },
+ {
+  "ts": 1797111254775,
+  "stage": "heartbeat",
+  "t": 17486,
+  "fixed": 8,
+  "raf": 604,
+  "canvas": [
+   828,
+   1500
+  ]
+ },
+ {
+  "ts": 1797111259732,
+  "stage": "heartbeat",
+  "t": 22487,
+  "fixed": 8,
+  "raf": 904,
+  "canvas": [
+   828,
+   1500
+  ]
+ },
+ {
+  "ts": 1797111264727,
+  "stage": "heartbeat",
+  "t": 27488,
+  "fixed": 8,
+  "raf": 1204,
+  "canvas": [
+   828,
+   1500
+  ]
+ },
+ {
+  "ts": 1797111269741,
+  "stage": "heartbeat",
+  "t": 32493,
+  "fixed": 8,
+  "raf": 1505,
+  "canvas": [
+   828,
+   1500
+  ]
+ },
+ {
+  "ts": 1797111294531,
+  "stage": "boot",
+  "t": 2,
+  "secure": true,
+  "gpu": true
+ },
+ {
+  "ts": 1797111294584,
+  "stage": "adapter",
+  "t": 4,
+  "features": [
+   "depth-clip-control",
+   "depth32float-stencil8",
+   "timestamp-query",
+   "texture-compression-etc2",
+   "texture-compression-astc",
+   "texture-compression-astc-sliced-3d",
+   "indirect-first-instance",
+   "shader-f16",
+   "rg11b10ufloat-renderable",
+   "bgra8unorm-storage",
+   "float32-blendable",
+   "clip-distances",
+   "primitive-index",
+   "float16-renderable",
+   "float32-renderable",
+   "core-features-and-limits",
+   "texture-formats-tier1",
+   "texture-formats-tier2"
+  ],
+  "limits": {
+   "maxTextureDimension2D": 16384,
+   "maxStorageBuffersPerShaderStage": 44,
+   "maxComputeWorkgroupStorageSize": 32768,
+   "maxBufferSize": 715827880,
+   "maxStorageBufferBindingSize": 715827880,
+   "maxColorAttachments": 8
+  },
+  "info": {
+   "vendor": "apple",
+   "architecture": "apple"
+  }
+ },
+ {
+  "ts": 1797111294636,
+  "stage": "js-loaded",
+  "t": 198
+ },
+ {
+  "ts": 1797111295739,
+  "stage": "wasm-init-returned",
+  "t": 1304
+ },
+ {
+  "ts": 1797111295806,
+  "stage": "device",
+  "t": 1306,
+  "requiredFeatures": [
+   "depth-clip-control",
+   "depth32float-stencil8",
+   "texture-compression-etc2",
+   "texture-compression-astc",
+   "texture-compression-astc-sliced-3d",
+   "timestamp-query",
+   "indirect-first-instance",
+   "shader-f16",
+   "rg11b10ufloat-renderable",
+   "bgra8unorm-storage",
+   "float32-blendable",
+   "clip-distances"
+  ]
+ },
+ {
+  "ts": 1797111299481,
+  "stage": "heartbeat",
+  "t": 5004,
+  "fixed": 8,
+  "raf": 194,
+  "canvas": [
+   828,
+   1500
+  ]
+ },
+ {
+  "ts": 1797111301717,
+  "adapter": "AdapterInfo { name: \"apple\", vendor: 0, device: 0, device_type: Other, device_pci_bus_id: \"\", driver: \"\", driver_info: \"\", backend: BrowserWebGpu, subgroup_min_size: 0, subgroup_max_size: 0, transient_saves_memory: None, limit_bucket: None }",
+  "frame_ms_max": 18,
+  "frame_ms_p50": 17,
+  "frame_ms_p95": 17,
+  "frames": 300,
+  "physical": [
+   828,
+   1500
+  ],
+  "scale_factor": 2,
+  "first_frame_ms": 1328,
+  "webgpu": true,
+  "dpr": 2,
+  "wasm_bytes": 4280428,
+  "load_ms": 1304,
+  "steady_frame_ms": 1998,
+  "wgsl_fixes": 8
+ },
+ {
+  "ts": 1797111304437,
+  "stage": "heartbeat",
+  "t": 10004,
+  "fixed": 8,
+  "raf": 494,
+  "canvas": [
+   828,
+   1500
+  ]
+ },
+ {
+  "ts": 1797111309457,
+  "stage": "heartbeat",
+  "t": 15004,
+  "fixed": 8,
+  "raf": 794,
+  "canvas": [
+   828,
+   1500
+  ]
+ },
+ {
+  "ts": 1797111314440,
+  "stage": "heartbeat",
+  "t": 20004,
+  "fixed": 8,
+  "raf": 1094,
+  "canvas": [
+   828,
+   1500
+  ]
+ },
+ {
+  "ts": 1797111319438,
+  "stage": "heartbeat",
+  "t": 25005,
+  "fixed": 8,
+  "raf": 1394,
+  "canvas": [
+   828,
+   1500
+  ]
+ },
+ {
+  "ts": 1797111324531,
+  "stage": "heartbeat",
+  "t": 30005,
+  "fixed": 8,
+  "raf": 1694,
+  "canvas": [
+   828,
+   1500
+  ]
+ }
+]

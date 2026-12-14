@@ -1,0 +1,323 @@
+# we
+
+> Open 3D engine for AI agents: Rust + Bevy 0.20 + wgpu -> WASM/WebGPU PWA (Mac browsers, iPhone Safari).
+> You write a small Rust game on one prelude (`use we::prelude::*`); the engine brings WebGPU fixes,
+> cluster LOD ("Nanite-lite") for heavy scenes, a quality governor per device, a first-person walker,
+> a PWA shell, and a page probe. You never work blind: every build/run/snapshot returns JSON with numbers,
+> frames and `WE-xxxx` errors with fix hints — via the `we` CLI or the `we-mcp` MCP server (same code).
+
+## The answer: "done for <device>; here is what was replaced and how much it differs"
+```sh
+we report --profile iphone-15 --device iphone --json   # [we_report_profile] real device: governor's knobs + numbers
+we report --profile iphone-11 --emulate --json         # no phone: Mac Chrome at the phone's resolution (estimate)
+we report --profile iphone-15 --run last               # knobs from a device run you already did (we run --device iphone)
+```
+Returns `verdict_ru`/`verdict_en` to paste («Готово для iPhone 11: p95 31 мс (бюджет 33,3), бюджеты пройдены,
+заменено 8 вещей, средний FLIP 0,07; самое заметное — …»), `substitutions[] {id, from, to, from_ru, to_ru,
+bytes_delta, ms_saved {gpu_p50, gpu_p95, frame_p95, cpu_p50}, flip {mean, poses}}` (resolution, MSAA, cluster LOD px,
+shadow map/cascades, volumetric fog, reflections = water/mirrors/probes/ProbeLit, texture format ASTC/BC7/ETC2 vs
+RGBA8, physics), `flip {mean, poses, heatmaps, threshold 0.15}` (C5), `budget {ok, failed_checks}` (= `we budget`),
+`source: device|emulated`, `report.md` next to `report.json` in `.we/reports/<id>/`. Not ready -> WE-1000 (detail =
+the report). ~10 min for 5 poses on a Mac; `--poses start` (~3 min) / `--skip-flip` (~2 min) / `--skip-ms` for a quicker loop.
+Run it last, after `we build web` (it measures dist/), and paste its verdict instead of your own summary.
+
+## The loop (start here)
+```sh
+we new mygame && cd mygame        # [we_new] scaffold: night-forest walker, PWA shell, asset script, README
+                                  # (anywhere, also inside the engine checkout: own [workspace]; `we`, `bevy`, engine crate names reserved: WE-0705)
+sh tools/gen-assets.sh            # .wecl cluster meshes + .wetex PBR textures -> web/assets/ (terrain, trees, rocks)
+# edit src/main.rs
+we build web --json               # [we_build] iteration build (profile web-fast: optimized, no LTO) -> dist/
+we run --device mac-chrome --port 4410 --json        # [we_run] page tours your poses, returns numbers
+we snapshot --device mac-chrome --port 4410 --update-ref --json   # [we_snapshot] PNG per pose -> look at them
+we budget --profile iphone-15 --report last --json   # [we_budget] pass/fail vs the device budget
+we errors WE-0501                 # [we_errors] hint for a code; fix the FIRST failing code, repeat
+```
+- `we run` JSON: `ok`, `frame_ms {p50,p95,max}`, `first_frame_ms`, `scene_ready_ms`, `gpu_ms {p50,p95,reason}`,
+  `gpu_passes_ms {"cam<order>.pre|main|post": p50}` (per 3D camera: shadow maps + prepasses / main pass / post;
+  approximate, ±0.3 ms on Chrome, unreliable on Safari — A/B the whole `gpu_ms` with page flags for decisions;
+  `?passes=1` makes each marker wait for its stage's attachment: tighter numbers, ~0.05–0.1 ms per marker),
+  `engine_rev` (stamp of the engine sources the wasm was compiled from),
+  `governor {profile, level, decisions, vs_start, log[]}` (`log`: every decision with its knob changes on the page
+  clock), `scene {source_triangles, triangles_drawn_p50, instances,
+  impostors_drawn, shadow_triangles_drawn, shadow_triangles_mean, shadow_cache {on, direct, rebuild, hit}, lights, draw_calls,
+  ...your SceneReport}`, `errors[] {code, message, hint}`, `stages[]`,
+  `cpu_ms {p50,p95}` (main-thread time per frame), `cpu_phases_ms`, `cpu_render_split_ms` (render world by Bevy set),
+  `gpu_passes_p95_ms`, `frame_pipeline {callback, submit_to_done, done_to_next_raf, overlap_share, trace}` (does frame
+  n+1's CPU overlap frame n's GPU?), `present_ms`, `hitches[]` and `bound`
+  (`none|gpu|cpu|cpu+gpu|present` + `bound_hint`): which side to cut. iOS Safari runs a frame with GPU timestamp
+  queries serially (frame ≈ cpu + gpu + present); untimed frames overlap (iPhone profiles time 1 frame in 8). `draw_calls {p50,p95,max,passes_p50,dispatches_p50}` (counted on the page, all
+  passes), `gpu_memory_mb {live,peak,buffers,textures}`, `after_ready {over_100ms, frame_max_ms}` + `ready_hitches[]`
+  (each stall after scene-ready with the governor decisions and pipeline compiles that caused it),
+  `startup {wasm_download_ms, wasm_compile_ms, app_build_ms, adapter_ms, device_request_ms, to_first_frame_ms}`.
+  iPhone: `launch_attempts[]` (the CLI relaunches and avoids ports with a rejected cert).
+- Inside a `we new` crate the CLI defaults to that crate (package, `web/`, poses from Cargo.toml
+  `[package.metadata.we] poses`, references in `shots/ref/`). Ports: pass `--port`; default range 4350-4359.
+- `we build web` = `web-fast` cargo profile (opt-level s, no LTO, incremental): frame numbers close to release,
+  rebuilds after a game edit in about a minute. `--debug` = unoptimized (slow frames, huge wasm).
+  Shipping numbers and sizes come from `we build web --release` (opt-level z, codegen-units 1, no LTO, + wasm-opt; a few minutes per edit, ~10+ min
+  cold): `.br` + `.gz`, JSON `size {wasm_raw, wasm_br, wasm_gz, core_br, budget_br, used_pct}`; core (wasm + JS)
+  over 6 MB brotli fails with WE-0800. Release once the scene is settled, not on every edit.
+
+## Rules
+1. Never claim "done" without a `we run` (`ok:true`, numbers inside the budget) AND a `we snapshot` whose PNGs
+   you opened and looked at (`.we/snapshots/<run>/<pose>.png`). Report the measured numbers, not estimates.
+2. Measure on the device the user cares about: `mac-chrome`, `mac-safari` (strictest desktop WGSL),
+   `iphone` (the real target; `we devices`). Desktop numbers say nothing about a phone.
+3. No custom index.html logic: the shell from `we new` is complete (probe, touch UI, PWA). Keep canvas `#we`.
+4. WebKit WGSL quirks (WE-0002) are fixed by the engine (WeCompatPlugin, first in WePlugins). Custom WGSL:
+   avoid `let x = <texture/sampler global>;`.
+5. Heavy geometry goes through `.wecl` cluster meshes, not Bevy `Mesh` (which draws every triangle every frame).
+6. Assets: CC0/procedural only; generated `.wecl` are rebuilt by the script, not committed.
+
+## A game (src/main.rs of the template, shortened)
+```rust
+use we::prelude::*;
+fn main() {
+    we::app("Night walk")                                   // App + WePlugins
+        .insert_resource(PoseCatalog::new()
+            .ground_pose("start", [0.0, 14.0], [6.0, -10.0]) // stand at (x,z), look toward (x,z)
+            .pose("overview", [70.0, 45.0, 70.0], [0.0, 0.0, 0.0]))
+        .add_systems(Startup, setup)
+        .add_systems(Update, populate.run_if(resource_added::<Heightfield>)) // once the terrain is loaded
+        .run();
+}
+fn setup(mut commands: Commands, assets: Res<AssetServer>) {
+    let ground = ClusterMaterial { textures: ClusterTextures::load(&assets, "ground"), uv_scale: 6.0, perceptual_roughness: 1.0, ..default() };
+    commands.spawn((ClusterMesh(assets.load("terrain-1.wecl")), ground, Terrain));  // walkable, textured ground
+    commands.spawn(moonlight(Vec3::new(-0.35, -1.0, -0.5), 250.0));        // shadowed moon + god rays
+    commands.spawn(Walker::looking(0.0, 14.0, Vec2::new(6.0, -10.0)));      // camera, flashlight, controls
+}
+fn populate(mut commands: Commands, ground: Res<Heightfield>, assets: Res<AssetServer>) {
+    commands.spawn((Water::new(90.0, 90.0), Transform::from_xyz(-34.0, ground.height(-34.0, -28.0) + 1.2, -28.0)));
+    let tree = assets.load("tree-1.wecl");                               // slots: 0 bark, 1 leaf cards
+    let leaves = ClusterSlot { alpha_cutoff: 0.5, perceptual_roughness: 0.8, ..default() };
+    let mat = ClusterMaterial { textures: ClusterTextures::load(&assets, "tree"), slots: vec![leaves],
+                                double_sided: true, uv_scale: 2.0, perceptual_roughness: 1.0, variation: 0.35, ..default() };
+    for p in ground.scatter(300, 1, 4.0, 3.0, |p| p.y > 0.0) {           // count, seed, margin, spacing, keep
+        commands.spawn((ClusterMesh(tree.clone()), mat.clone(), Transform::from_translation(p), Collider::Circle(0.3)));
+    }
+}
+```
+
+## Prelude (we::prelude, ≤150 names; everything else of Bevy at `we::bevy::…`)
+- App: `we::app(title) -> App`, `WePlugins::new(title).profile(Profile::IPhone15)`, `Profile` (Auto = `?profile=`
+  or user agent: iPhone -> iphone-15, else mac-m1), `RunConfig` (resource; `cfg.get("myflag")` reads `?myflag=`), `WeError`.
+  `WePlugins::new(title).tune_quality(fn)`: your game's say in the governor (see "Tuning the governor" below).
+- World: `Terrain` (marker on the ground ClusterMesh) -> `Heightfield` resource (`height(x,z)`, `bounds()`,
+  `scatter(..)`, `flat(y, half)`); `Rng::new(seed).range(a,b)`; `Collider::Circle(r)` / `Collider::Rect(half_xz)`
+  on any entity (translation, yaw, scale apply); `WalkArea { margin, min_ground: Some(lake_level) }` (keeps the
+  player out of water); `Atmosphere { sky, ambient, ambient_brightness, fog_color, fog_density, volumetric_density,
+  beam, fog_height: Option<y>, fog_falloff }` (resource; night defaults; `fog_height: Some(lake + 1.5)` = height fog,
+  mist in hollows thinning above); `moonlight(dir, lux)`.
+- Player: `Walker` (speed, run_speed, eye_height, radius, yaw, pitch, look_sensitivity, flashlight, fov_deg;
+  `Walker::at(x,z)`, `Walker::looking(x,z,toward)`), `WalkerCamera` (its camera: add post effects there),
+  `Flashlight { on, intensity, range, angle, color }` (spot light + shadow + volumetric beam), `WalkInput`
+  (this frame's movement/look/run/toggle/touch). Desktop: click = pointer lock, WASD/arrows, mouse, Shift, F.
+  Touch: left half = stick, right half = drag look, round F button. Native: click grabs the cursor, Esc frees.
+- Meshes: `ClusterMesh(Handle<.wecl>)` (any number of instances per asset) + `ClusterMaterial` — PBR like
+  `StandardMaterial` (same lights, shadows, fog, bloom, tonemapping): `base_color, perceptual_roughness, metallic,
+  reflectance, emissive, alpha_cutoff` (leaf cards), `textures: ClusterTextures { base_color, normal, orm, emissive }`
+  (`ClusterTextures::load(&assets, "bark")` = `bark.base|normal|orm.wetex`; ORM = occlusion R, roughness G, metallic B),
+  `uv_scale`, `triplanar` (rocks without UVs), `double_sided`, `variation` (per-instance tint jitter), `slots:
+  Vec<ClusterSlot>` (material slot 1, 2… of multi-material meshes: `gen --kind tree` = bark + leaves).
+  `ClusterMaterial::asset()` = the glTF materials stored in the .wecl (`base_color` tints them); no component =
+  those or grey. `NotShadowCaster` / `NotShadowReceiver` on an instance (small all-foliage assets — grass, ferns —
+  don't cast by default). Instances with different textures/double_sided/alpha mask are separate draws.
+  Plain Bevy: `Mesh3d`, `MeshMaterial3d<StandardMaterial>`, `Cuboid`, `Plane3d`, `Sphere`, `Cylinder`... (a single-layer
+  `.wetex` works as a `StandardMaterial` texture too).
+- Water: `Water::new(w, d)` + `Transform` at the water level: rippled glossy surface that reflects the scene
+  (planar mirror camera, cluster meshes at a coarser LOD; it reuses the player camera's moon shadow maps, so it
+  costs ~+0.4 ms GPU on an M1 instead of +4–8; `?water=0|1|2` flat/sky/planar, `?waterdiv=` resolution,
+  A/B: `?watershadow=own` (own cascades, old cost), `?waterrate=2` (every 2nd frame), `?waterlod=X` (LOD ×X)).
+- Open sea + sky (docs/decisions/0019-ocean.md): `commands.spawn((Ocean::new(OceanWaves::Storm), Transform::default()))`
+  (`Transform.y` = sea level; the surface follows the camera to a 12 km horizon; `OceanWaves::Calm|Swell|Storm`;
+  fields `wind, height, choppiness, deep_color, scatter_color` (light through crests), `scatter, foam, spray, speed, seed`)
+  + `commands.spawn(Sky::storm_dawn())` (`Sky::moonlit()`, `Sky::golden()`; fields: gradient, glow, disc, clouds,
+  cloud light, rays, stars, `haze` 1/m). Lit by the first `DirectionalLight` (sun or moon: direction, colour,
+  illuminance); no shadows/reflection camera needed. Gerstner waves on the GPU, foam from the Jacobian, glitter path,
+  emerald crests, spray billboards. `ocean.height_at(x, z, time.elapsed_secs())` = the same surface on the CPU (float
+  ships, keep a camera above crests; `height_with(&ocean.waves(16), ..)` without allocation). Quality: governor knob
+  `reflections` (High/Medium/Low → ocean high/medium/low); pin `?ocean=high|medium|low`, fine `oceangrid= oceanwaves=
+  oceandetail= foam=0|1 rays= spray=`; report `scene.ocean {quality, vertices, triangles, waves, detail, amplitude_m}`.
+  Looks best on an `Hdr` camera with `Bloom` (`WalkerCamera`, see spikes/ocean). Demo: `spikes/ocean` (`?preset=storm|moon|golden`).
+- Own components/resources: `#[derive(Component)]`, `#[derive(Resource)]` work (the template's Cargo.toml lists
+  `bevy` without features for the derive paths; keep that line). `DetectChanges` (`is_added()`, `is_changed()`) is in the prelude.
+- Sound (cargo feature `audio` of `we`): `Res<Sounds>` -> `sounds.ambient(SoundKind::Wind, 0.3)`, `.at(kind, pos, vol)`
+  (3D, walker camera listens), `.once(SoundKind::Click, vol)`; kinds Wind, Crickets, Rain, Step, Click are
+  synthesized (no files, no codec). Footsteps and the flashlight click play automatically. Audio starts after
+  the first tap/click (browser rule).
+- Physics: `PhysMaterial` (presets `WOOD METAL RUBBER GLASS STONE CLOTH JELLY`; fields `density` kg/m³ → mass from
+  volume, `friction`, `restitution` 0..1, `stiffness` 0..1 (1 = rigid), `plasticity` 0..1 (dents stay), `damping` /s;
+  custom = `PhysMaterial { stiffness: 0.5, ..PhysMaterial::JELLY }`) + `Body` on a `Mesh3d` entity:
+  `commands.spawn((Mesh3d(m), MeshMaterial3d(c), Transform::from_xyz(0.,3.,0.), Body::dynamic(), PhysMaterial::RUBBER))`.
+  `Body::dynamic()` = rigid (Rapier) or deformable (own XPBD lattice; when stiffness < 1 or plasticity > 0);
+  `Body::rigid()` / `::soft()` force it; `Body::cloth().pinned(Pin::Left)` (Plane3d with subdivisions, ≤ 4096 verts);
+  `Body::fixed()`, `Body::kinematic()` (moved by your Transform); builders `.mass(kg)` (hollow things), `.cells(n)`,
+  `.fast()` (CCD), `.velocity(v)`, `.spin(w)`. Shape from the mesh (box / ball / convex hull / trimesh if fixed) or
+  `Shape::{Ball, Box, Capsule, Cylinder}`. `Kick(Vec3)` = one-shot impulse; `Velocity` (read); resources
+  `Gravity(Vec3)`, `Wind { velocity, gust }` (cloth). Terrain heightfield and `Collider` footprints collide
+  automatically; the walker pushes bodies. Errors WE-09xx. Physics is the `we` default feature `physics` (~0.42 MB br of
+  the 6 MB budget); a game without it: `we = { .., default-features = false }`. Report: `physics { step_ms {p50,p95,max,mean},
+  rigid {dynamic, awake}, deformable {total, active, particles}, governor {level, knobs} }`.
+- Mirrors, chrome, glass (one component on a `Mesh3d` entity; the engine picks the material): `Mirror::default()`
+  (planar reflection; the best `mirrors` visible ones get a mirror camera, the rest fall back to the probe
+  cubemap), `Chrome::default()` / `Chrome::brass()` / `Chrome::brushed()` / `Chrome::new(color, roughness)`,
+  `Glass::default()` / `Glass::frosted()` (Fresnel reflection + refraction of what is behind; no depth write, no
+  shadow). Put a `ProbeVolume::room(half_extents)` + `Transform::from_translation(room_centre)` in each room:
+  it is the memoized lighting cache (ray-traced on the GPU over the static meshes in a few dozen frames, then
+  free until something static changes). `ProbeLit` next to a `MeshMaterial3d<StandardMaterial>` makes walls
+  and furniture take bounce light from it (lean shader: ~+0.7 ms at 4 Mpx in Safari). Moving props: `we::advanced::ProbeIgnore`. Cost/levels: governor
+  knob `reflections` (`?refl=low|medium|high`, `?mirrors=0..4`, `?glass=0|1`, `?rays=`, `?probesize=`).
+  Report: `scene.probes {source, converged, rays_total, frames_tracing}`, `scene.mirrors {slots, slot_size}`.
+- Poses/report: `PoseCatalog`, `Pose`, `TourState`, `SceneReady` (assets loaded + GPU running), `SceneReport`
+  (`report.set("key", value)` -> `scene.key` in `we run`). The catalog may be inserted late (e.g. in `populate`, once
+  the terrain tells you where things stand): `?pose=` waits until shortly after scene-ready before WE-0701. A pose
+  eye inside a `Collider` footprint (a trunk) is moved out by 0.3 m and reported once (warning WE-0706).
+- Lights on cluster meshes: directional (moon), `SpotLight` and `PointLight` shadows all work (cluster meshes cast
+  into and receive them like `Mesh3d`). A lamp in a room: `PointLight { shadow_maps_enabled: true, range: 8.0, .. }`
+  (keep `range` tight: casters are culled to it). The profile budgets them: knob `point_shadows` = how many of the
+  shadow-asking point lights nearest the camera keep shadows (mac-m1/desktop 4, iphone-15/16e 2, iphone-11/android 1),
+  `point_shadow_size` = cube face px (1024; shared with spot maps); `scene.point_shadows {wanted, shadowed}` in `we run`.
+  A static lamp over static cluster meshes is cached (6 cube faces drawn once); a moving lamp redraws 6 faces a frame.
+  Shadow edges: knob `shadow_filter` (`ShadowFilteringMethod` on every 3D camera, all shadows; don't insert it yourself):
+  `gauss` (soft) or `hw` (one hardware 2×2 tap, hard edges). Only Safari pays for the soft one, and only on point-light
+  shadows (Mac Safari, a shadowed lamp lighting the whole screen: +3.7 ms vs +0.1 ms with `hw`; moon cascades and Chrome:
+  no difference). iPhone profiles start at `hw`; mac-m1/desktop/android start soft with `hw` as their first rung.
+- Bevy re-exports: App/ECS (Commands, Res, ResMut, Query, With, Without, Single, Local, Startup, Update,
+  IntoScheduleConfigs, resource_added, ChildOf, Children, Name...), math (Vec2, Vec3, Quat, Dir3, EulerRot),
+  Transform, Time, ButtonInput/KeyCode/MouseButton, Assets/AssetServer/Handle/Image, lights, Camera3d, DistanceFog.
+- Escape hatches (no stability promise): `we::advanced::{ClusterSettings, ClusterStats, QualityKnobs,
+  QualityGovernor, ReflectionQuality, ProbeStats, ProbeSky, ProbeSettings, ProbeIgnore, ...}`, `we::bevy::*`.
+
+## What WePlugins does for you
+WeCompatPlugin (first) -> DefaultPlugins on canvas `#we` (assets from `web/assets/` = `dist/assets/`) ->
+cluster runtime -> QualityPlugin(profile: GPU timestamps, governor stepping resolution scale, cluster LOD px,
+shadow map size/cascades, point-light shadows (count, cube size), shadow filter, MSAA, fog quality, reflections, upscaler) -> PhysicsPlugin (Rapier rigid + XPBD deformables, fixed
+step, knobs from the profile's `physics:` section: step_hz, substeps, solver_iterations, max_deformables,
+freeze_distance; CPU governor) -> runtime (walker, atmosphere, poses, report, snapshots). Physics starts at
+scene-ready; snapshots run it deterministically to `?simt=4` s first.
+The governor keeps the profile's GPU budget (iphone-15: 30 fps) by lowering quality in the profile's ladder and
+reports every step (`governor.vs_start` = what was replaced; `governor.ladder`, `governor.start_level`). `?gov=0`
+measures without it. GPU readbacks lag the knobs (Chrome under load: ~5 frames), so each sample carries the knob epoch of
+its frame and samples of the previous rung are dropped (`governor.stale_gpu_samples`); far over budget it steps 2 rungs
+as soon as every fresh sample is over (B-like load on Mac Chrome: ~0.6 s per step, settles on the best rung that fits). Volumetric fog (`fog`: high = 1/2 res × 24 steps, medium = 1/4 × 12, low = 1/8 × 8, off = distance
+fog only) carries the flashlight beam and light shafts: the built-in ladders give up high early (expensive) and
+medium/low last. Start fog per profile: mac-m1/desktop/iphone-15/16e high, iphone-11 and android-mid medium.
+
+### Tuning the governor for your game
+```rust
+use we::prelude::*;
+use we::advanced::{DeviceProfile, FogQuality, Knob};
+fn main() {
+    App::new()
+        .add_plugins(WePlugins::new("Fog walk").tune_quality(tune))
+        .add_systems(Startup, |mut commands: Commands| { commands.spawn(Walker::at(0.0, 0.0)); })
+        .run();
+}
+/// Runs once on the profile picked for this device, before the governor starts (`?knobs=`/`?level=` still win).
+fn tune(p: &mut DeviceProfile, cfg: &RunConfig) {
+    if cfg.get("tune").as_deref() == Some("0") {
+        return; // your own A/B flag: `we run --query tune=0` = stock ladder
+    }
+    p.start_fog(FogQuality::Medium)  // start with medium fog or better (raises the profile's fog range if needed)
+        .keep_last(Knob::Fog)        // give fog up after every other knob (call again for more knobs: last call = last)
+        .min_fog(FogQuality::Low);   // ...and never below low
+    if p.id.starts_with("mac") {
+        p.start_at(10);              // your scene settles near rung 10 on Macs: no 5-10 s descent at startup
+    }
+    // also: p.drop_knob(Knob::Msaa) (never give it up), or write p.ladder / p.start by hand (WE-0708 if invalid)
+}
+```
+Knobs: `Resolution, ClusterLod, ShadowMapSize, ShadowCascades, Fog, Msaa, Reflections, PointShadows, PointShadowSize, ShadowFilter`
+(`p.start_shadow_filter(ShadowFilter::Hardware2x2)` starts with hard shadow edges; `drop_knob(Knob::ShadowFilter)` keeps them soft). Read the result in
+`we run`: `governor.ladder`, `governor.start_level`, `governor.decisions`.
+Knobs that would recompile pipelines never change after scene-ready: MSAA is decided at the loading veil (scene-ready
+waits for the rebuild; iPhone profiles start with TAA, MSAA off) and fog `off` keeps distance fog (only the volumetric pass goes).
+
+## Page flags (`we run --query 'k=v&..'`; native `cargo run -- --k v`)
+`pose=<name>` pin camera (controls off, fixed 60 Hz virtual time) · `snapshot=1` capture PNG at `w=640&h=360` ·
+`profile=<id>` · `gov=0` · `level=N` start rung · `knobs=res:0.75,lod:2,shadow:1024,casc:2,fog:medium,msaa:4,refl:medium,pshadow:2,psize:1024,sfilter:gauss|hw`
+(pin quality knobs, any subset; snapshots honour them) · `phys=hz:60,sub:6,it:3,def:4,freeze:40` · `texfmt=astc|bc7|etc2|rgba` ·
+`emu=828x1792` (canvas of a phone's physical pixels) · `scale=0.5` pin the internal resolution · `upscale=off|taa`
+(temporal upscaling; also `knobs=…,up:taa`) · `shadowcache=0` draw every shadow caster every frame (A/B) · `passes=1` · `frames=600` frames sampled after the scene is ready ·
+`tour=0` (automated runs tour the poses by default, 5 s per leg) · `hud=1` stats overlay ·
+`pipelined=0` (web default 1: render world of frame n runs before the main world of n+1, docs/decisions/0021) ·
+`gpuevery=N` GPU timestamps every N-th frame (iPhone profiles 8: timed frames are not overlapped by iOS Safari) ·
+`gputime=0` no GPU timer · `govfeed=last` pre-ADR-0024 governor feed (A/B) · `taav=0|1|2|3` TAA resolve full/lean/lean+Catmull-Rom/copy (iPhone profiles: lean) ·
+`simt=S` simulated seconds before a snapshot · `physlevel=N` pin the physics rung · `physgov=0` physics governor off.
+Native snapshot: `cargo run -- --pose cabin --out shots/cabin.png`. Native offline video (fixed 1/fps step, every
+frame piped to ffmpeg H.264, then exit): `cargo run -- --video out.mp4 --fps 30 --secs 20 --w 1920 --h 1080 [--stills 90,300]`
+(`WE_FFMPEG`, `WE_VIDEO_CRF` default 20).
+
+## Assets
+- `we-cluster gen --kind terrain|tree|rock --tris N --seed S --wecl out.wecl` — procedural test assets. A terrain also
+  gets `out.wehf`, its height grid (the `Heightfield` loads it, not the whole mesh); your own terrain:
+  `we-cluster build ground.glb -o ground.wecl --heightfield` or `we-cluster heightfield ground.wecl`.
+- `we-cluster build in.glb -o out.wecl [--foliage 'leaf*'] [--no-impostor]` — your glTF -> cluster LOD DAG.
+  Foliage (leaf cards) gets an alpha-tested path and far impostors (atlas `.wetex` + `.ktx2` next to the .wecl, keep
+  them together; older files with PNG atlases: `we-cluster atlas file.wecl` converts them).
+  Grass: `--grass 'blade*'` (names of the blade meshes/materials; glTF `extras.we_foliage: false` would override it).
+  Without it thin blades are simplified as solid geometry and vanish by ~9 m (a 600-blade patch drops to 37
+  triangles); with it far levels keep fewer, wider single-triangle blades with the same total area (same patch:
+  4800 -> 300 -> 150 -> 75 triangles, coverage kept, never taller, no impostor). Leaf-card tuning: `--max-card-radius 0.05`.
+  The glTF materials come along: factors in the .wecl, textures as `out.base|normal|orm|emissive.wetex` (one array
+  layer per material; `--max-texture 2048`, `--no-textures`); spawn with `ClusterMaterial::asset()` or no material.
+- Textures: `we-cluster texgen --preset bark|rock|ground|leaf|needles|planks[,..] --name stem -o web/assets` (procedural,
+  CC0; several presets = layers for material slots); `we-cluster tex photo.png -o web/assets/photo.base --kind
+  color|normal|data` (your CC0 images). Output `.wetex` = KTX2 in ASTC/BC7/ETC2/RGBA8; the page loads what its GPU has.
+- `we-cluster info|cut file.wecl` — clusters/levels; triangles at a distance. Format: docs/formats/wecl.md.
+- `we build web` precompresses every non-media file in dist (`.wecl`, `.welm` lightmaps, wasm, JS; `.gz` too in release); `scene_ready_ms` and stage `assets-loaded {bytes, transfer_bytes}` show the cost.
+- Streaming is on by default (`we build web`; ADR 0025): every `.wecl` in dist becomes a coarse base + one page per finer
+  level, every `.wetex` a low variant (128 px) + the full one. Scene-ready needs only the bases and low textures, the low
+  impostor atlases and the terrain's `.wehf` (a terrain without one is loaded whole for the heightfield; pin your own
+  with `ClusterStreaming::pin(handle.id())` in `we::advanced`); finer levels and full textures follow by what the camera sees. `we run` → `scene.stream`: MB and ms at
+  `first_frame` / `scene_ready` / `detailed`, `streaming_frames` p50/p95/max, `upload_ms`, `pending`, `resident_mb`. A/B:
+  `--query stream=0` (everything up front) or `we build web --no-stream`; phone network: `we run --net 20,40`
+  (20 Mbit/s, 40 ms). Snapshots wait until the view is fully detailed. Profile knob: `streaming (upload_kb_per_frame,
+  gpu_mb)`; `?streamkb=`/`?streammb=` override. Games reading `finest_positions()` of a streamed asset must pin it.
+
+## Profiles and budgets
+Built-in: iphone-15, iphone-11, iphone-16e, mac-m1, desktop-mid, android-mid (crates/we-quality/profiles/*.ron;
+each number marked `measured` or `estimate`). `we budget --profile <id> --report last` checks GPU p95, frame p95,
+first frame, download, wasm size, triangles, draw calls, shader compile, governor saturation (WE-05xx).
+
+## Error codes
+WE-00xx page/browser/GPU (0001 no WebGPU/insecure, 0002 WebKit WGSL, 0003 shader compile, 0004 device lost,
+0005 page exception/panic, 0006 GPU validation) · WE-01xx build (0110 page runs other engine sources than
+dist/we-build.json, 0111 sources changed since the build, 0113 Cargo.lock out of date after a dependency change: run
+`detail.fix`) · WE-02xx dev server · WE-03xx run/devices
+(0302 no report: read the last `stages` entry and `last_heartbeat.vis`/`raf`; 0308 browser never
+requested the page; 0301 device unreachable: `we run` waits up to 45 s (`WE_DEVICE_WAIT_S`) for a paired iPhone —
+unlock it; 0309 page served, no JS beacon; 0310 engine never started: see `resources`; 0311 device rejected the dev
+certificate: trust the CA on the phone) · WE-04xx arguments · WE-05xx budgets/governor (0515 CPU-bound) ·
+WE-06xx snapshots (0600 over FLIP threshold: open `heatmap`; 0601 no reference: `--update-ref`) ·
+WE-10xx profile report (1000 not ready, 1001 mean FLIP > 0.15, 1002 max-quality reference failed, 1003 a toggle
+failed: partial, 1004 run without governor knobs, 1005 no build in dist, 1006 emulated = estimate) ·
+WE-09xx physics (0900 bad PhysMaterial, 0901 Body without shape, 0902 deformable without CPU mesh, 0903 mesh too big;
+warnings 0904 deformable budget, 0905 physics over CPU budget, 0906 fell out, 0907 unstable reset, 0908 mesh not loaded) ·
+WE-07xx game runtime (0700 asset failed to load: run tools/gen-assets.sh; 0701 unknown pose; 0702 unknown
+profile; 0703 scene not ready; 0704 snapshot readback; warning 0706 pose inside a collider; 0707 retired (point-light
+shadows on cluster meshes work now); 0708 tune_quality left an invalid profile) · WE-08xx release build (0800 over the size budget,
+0801 wasm-opt missing). Full table with hints: docs/errors.md.
+
+## Other commands
+`we devices` (targets, why unavailable) · `we report [--last|--run id|--list] [--raw]` (past runs; with `--profile`: the profile report above) · `we serve [--https]
+[--port p]` (dev server; `we run` starts one) · `we run --dry-run` (URL without opening) · `--keep-open`
+(tabs opened by run/snapshot are closed by default) · `we docs [--check]` (regenerate llms-full.txt; WE-0112 when stale).
+
+## Setup
+- MCP: `.mcp.json` at the engine root starts `target/debug/we-mcp` (stdio). Tools: we_new, we_build, we_run, we_snapshot,
+  we_budget, we_report, we_report_profile, we_errors, we_devices.
+- Env: WE_CARGO (cargo command), WE_ENGINE (engine checkout for `we new`), WE_WASM_BINDGEN, WE_WASM_OPT, WE_BROTLI.
+- `we new` projects share the engine's `target/` (.cargo/config.toml): Bevy compiles once for all games.
+- Shared target dirs (several checkouts/worktrees, one `CARGO_TARGET_DIR`): plain cargo can silently reuse another
+  checkout's compiled engine crates (same workspace-relative paths → same artifact files; freshness by mtime).
+  `we build` is safe: it stamps `WE_ENGINE_REV` (content hash of the engine crates; every engine crate reads it, so
+  cargo recompiles stale ones), cleans the game package when another checkout built it last
+  (`<target>/we-build-owners.json`), and writes `dist/we-build.json`; `we run` fails with WE-0110 when the page's
+  `engine_rev` differs from it (warning WE-0111: engine sources edited after the build). Measure only via `we build`.
+- Bevy features: one set for the whole engine (`[workspace.dependencies] bevy` in the root Cargo.toml). Do NOT add
+  Bevy features in your game (each new set = a full Bevy rebuild + bigger wasm); opt-ins: `we = { .., features = ["gltf"] }`.
+- Longer guide: docs/agent-guide.md. Everything in one file (this + guide + prelude API with signatures + errors +
+  formats, ~30k tokens): llms-full.txt (generated: `we docs`). Design: docs/ARCHITECTURE.md, docs/decisions/0009-facade.md.

@@ -1,0 +1,3 @@
+# Private target dir for this game (remove to use the default).
+[build]
+target-dir = "target"

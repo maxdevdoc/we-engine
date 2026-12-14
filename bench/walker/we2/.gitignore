@@ -1,0 +1,8 @@
+/target
+/dist
+/.we
+/web/assets/*.wecl
+/web/assets/*.png
+/web/assets/*.wetex
+/web/assets/*.ktx2
+/.glb

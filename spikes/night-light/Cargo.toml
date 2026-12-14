@@ -1,0 +1,20 @@
+[package]
+name = "night-light"
+version = "0.0.0"
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[features]
+# native-only comparison of Bevy PCSS soft shadows (see we-light/pcss)
+pcss = ["we-light/pcss"]
+
+[dependencies]
+bevy = { workspace = true }
+serde_json = "1"
+we-snapshot = { path = "../../crates/we-snapshot" }
+we-compat = { path = "../../crates/we-compat" }
+we-light = { path = "../../crates/we-light" }
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+wasm-bindgen = "=0.2.130"

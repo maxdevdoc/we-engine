@@ -1,0 +1,25 @@
+[package]
+name = "we-cli"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+publish = false
+description = "we: build, serve and run the engine on real targets; machine-readable results for AI agents"
+
+[lib]
+name = "we_cli"
+path = "src/lib.rs"
+
+[[bin]]
+name = "we"
+path = "src/main.rs"
+
+[dependencies]
+serde_json = "1"
+# `we budget`: profiles + budget check (no Bevy).
+we-quality = { path = "../we-quality", default-features = false }
+# `we snapshot`: PNG + LDR-FLIP diff (pure Rust, only `png`).
+we-snapshot = { path = "../we-snapshot" }
+# TLS for `we serve --https` (iPhone needs a secure context for WebGPU). ring backend, no aws-lc (C/cmake-heavy).
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+rustls-pki-types = { version = "1", features = ["std"] }

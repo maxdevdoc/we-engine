@@ -1,0 +1,14 @@
+[package]
+name = "walker-template"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+# `we build` / `we snapshot` defaults for this crate (poses = PoseCatalog names in src/main.rs)
+[package.metadata.we]
+poses = "start,cabin,lake,forest,overview"
+
+[dependencies]
+we = { path = "../../crates/we", features = ["audio"] }
+# no features: only lets `#[derive(Component)]` / `#[derive(Resource)]` resolve `bevy::ecs` (versions/features come from `we`)
+bevy = { version = "=0.20.1", default-features = false }

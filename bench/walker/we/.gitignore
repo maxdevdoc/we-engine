@@ -1,0 +1,7 @@
+/target
+/dist
+/.we
+/web/assets/*.wecl
+/web/assets/*.png
+/target-tools
+target/

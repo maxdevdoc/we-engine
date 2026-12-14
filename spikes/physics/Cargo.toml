@@ -1,0 +1,17 @@
+[package]
+name = "physics-spike"
+version = "0.0.0"
+edition.workspace = true
+license.workspace = true
+publish = false
+description = "Week 9 demo: PhysMaterial presets on the we facade — wood crates, rubber ball, denting metal can, jelly, flag, walker pushing"
+
+# `we snapshot` / `we run` defaults (PoseCatalog names in src/main.rs)
+[package.metadata.we]
+poses = "overview,crates,can,jelly,flag,push"
+
+[dependencies]
+we = { path = "../../crates/we" }
+# `#[derive(Component)]` expands to `bevy::ecs` paths: a game that defines components needs `bevy` as a
+# direct dependency (same version as the facade; no extra compile). Facade gap noted in docs/decisions/0011.
+bevy = { workspace = true }

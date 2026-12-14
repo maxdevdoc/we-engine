@@ -1,0 +1,58 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,user-scalable=no">
+<meta name="theme-color" content="#05060c">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon.svg"><link rel="apple-touch-icon" href="icon-192.png">
+<title>We2</title>
+<!-- Standard `we` web shell (from `we new`). No game logic here: the probe, report, touch controls and
+     snapshot upload live in the engine (crates/we/src/web.rs). Keep the canvas id `we` and the import names. -->
+<style>html,body{margin:0;height:100%;background:#05060c;color:#cde;font:12px -apple-system,system-ui,sans-serif;overflow:hidden;overscroll-behavior:none;-webkit-user-select:none;user-select:none}
+#we{width:100vw;height:100dvh;display:block;touch-action:none;outline:none}
+#hud{position:fixed;left:max(8px,env(safe-area-inset-left));top:max(8px,env(safe-area-inset-top));white-space:pre;pointer-events:none;text-shadow:0 0 3px #000}</style>
+</head><body><canvas id="we" tabindex="0"></canvas><div id="hud">loading…</div>
+<script>
+// Boot probe, plain ES5 and first on the page: proves the page loaded and JS runs, before any module or wasm.
+// If the engine never starts, `we run` still gets `shell` + `stall` beacons (WE-0309 when even `shell` is missing).
+(function () {
+  var q = new URLSearchParams(location.search), run = q.get('run');
+  function beacon(stage, extra) {
+    try {
+      var o = { stage: stage, t: performance.now(), run: run, ua: navigator.userAgent };
+      for (var k in extra || {}) o[k] = extra[k];
+      var body = JSON.stringify(o);
+      if (navigator.sendBeacon && navigator.sendBeacon('/report', body)) return;
+      var x = new XMLHttpRequest(); x.open('POST', '/report'); x.send(body);
+    } catch (e) {}
+  }
+  window.__weShell = { beacon: beacon, started: false };
+  var sw = navigator.serviceWorker;
+  beacon('shell', { secure: window.isSecureContext, gpu: !!navigator.gpu, module: 'noModule' in document.createElement('script'), sw: !!(sw && sw.controller) });
+  // automated runs never go through a service worker (a stale one could serve an old build)
+  if (sw && (run || q.get('sw') === '0')) sw.getRegistrations().then(function (rs) { rs.forEach(function (r) { r.unregister(); }); if (rs.length) beacon('sw-unregistered', { n: rs.length }); }).catch(function () {});
+  addEventListener('error', function (e) { if (!window.__weShell.started) beacon('shell-error', { error: String(e.message || e.error), file: e.filename, line: e.lineno }); });
+  function stall(after) { setTimeout(function () { if (window.__weShell.started) return;
+    var res = performance.getEntriesByType('resource').map(function (r) { return [r.name.split('/').slice(-1)[0].split('?')[0], Math.round(r.duration), r.transferSize || 0]; });
+    beacon('stall', { after_s: after, ready: document.readyState, visible: document.visibilityState, resources: res.slice(0, 40) });
+  }, after * 1000); }
+  stall(15); stall(45);
+})();
+</script>
+<script type="module">
+window.__weShell && window.__weShell.beacon('module-start');
+try {
+  const mod = await import('./we2.js');
+  window.__weShell && window.__weShell.beacon('js-loaded');
+  await mod.default({ module_or_path: new URL('./we2_bg.wasm', import.meta.url) });
+} catch (e) {
+  // winit leaves the init promise via an exception on purpose
+  if (!String(e).includes('Using exceptions for control flow')) {
+    document.getElementById('hud').textContent = 'ERROR: ' + e;
+    const run = new URLSearchParams(location.search).get('run');
+    fetch('/report', { method: 'POST', body: JSON.stringify({ error: String(e), code: 'WE-0005', run, ua: navigator.userAgent }) }).catch(() => {});
+  }
+}
+</script></body></html>

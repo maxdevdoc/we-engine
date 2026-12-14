@@ -1,0 +1,25 @@
+[package]
+name = "we-quality"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+publish = false
+description = "we L3 quality: device profiles, budgets, GPU timing, quality governor, budget report"
+
+[features]
+default = ["bevy"]
+# Bevy plugins (GPU timing via timestamp queries, governor runtime). Off for the CLI (`we budget`).
+bevy = ["dep:bevy", "dep:wgpu"]
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+# no default features: ron is also in Bevy's graph (bevy_asset), and its "std" feature would make
+# every `-p` set that includes we-quality rebuild ron -> bevy_asset -> all of Bevy (decision 0010).
+ron = { version = "0.12", default-features = false }
+bevy = { workspace = true, optional = true }
+wgpu = { version = "30", optional = true, default-features = false }
+
+[dev-dependencies]
+# WGSL validation of the TAA shader in tests (same naga as wgpu 30 / we-clusters-bevy).
+naga = { version = "=30.0.2", features = ["wgsl-in"] }

@@ -1,0 +1,99 @@
+<!doctype html>
+<html lang="ru"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>we night-light</title>
+<style>html,body{margin:0;height:100%;background:#05060c;color:#cde;font:13px -apple-system,system-ui,sans-serif;overflow:hidden}
+#we{width:100vw;height:100dvh;display:block;touch-action:none}#hud{position:fixed;left:8px;top:8px;white-space:pre;pointer-events:none;text-shadow:0 0 3px #000}</style>
+</head><body><canvas id="we"></canvas><div id="hud">загрузка…</div>
+<script type="module">
+const t0 = performance.now();
+const hud = document.getElementById('hud');
+// ?resizetest=N : simulate iOS load-time viewport churn (URL bar / dvh): N canvas resizes, 400 ms apart, after start.
+{ const n = +(new URLSearchParams(location.search).get('resizetest') || 0); if (n > 0) { let k = 0;
+  const iv = setInterval(() => { const b = document.body; b.style.height = (k % 2 ? 100 : 88) + 'dvh'; if (++k >= n) { clearInterval(iv); b.style.height = ''; } }, 400); } }
+// ?big=N : load factor for cost measurement — canvas (and its parent: Bevy fits the canvas to the parent) N× the viewport (N² pixels), page clips it.
+{ const big = +(new URLSearchParams(location.search).get('big') || 1); if (big > 1) { const c = document.getElementById('we'); for (const el of [document.body, c]) { el.style.width = (100 * big) + 'vw'; el.style.height = (100 * big) + 'dvh'; } } }
+const env = { ua: navigator.userAgent, webgpu: !!navigator.gpu, dpr: devicePixelRatio, wasm_bytes: 0, run: new URLSearchParams(location.search).get('run') }; // run: `we run` nonce, sent with every POST
+window.__weNow = () => performance.now();
+const stage = (name, extra) => fetch('/report', { method: 'POST', body: JSON.stringify({ stage: name, t: performance.now() - t0, ua: navigator.userAgent, run: env.run, ...(extra || {}) }) }).catch(() => {});
+window.addEventListener('unhandledrejection', e => stage('unhandledrejection', { error: String(e.reason), stack: String((e.reason && e.reason.stack) || '').slice(0, 1500) }));
+stage('boot', { secure: isSecureContext, gpu: !!navigator.gpu });
+let rafN = 0; const raf0 = window.requestAnimationFrame.bind(window);
+window.__weSteady = null; let rafPrev = 0, rafOk = 0;
+window.requestAnimationFrame = cb => raf0(ts => { rafN++; rafOk = (ts - rafPrev < 50) ? rafOk + 1 : 0; rafPrev = ts; if (rafOk === 10 && window.__weSteady === null) window.__weSteady = performance.now() - t0; cb(ts); });
+const gpuErrs = [];
+if (window.GPUAdapter) {
+  const rd = GPUAdapter.prototype.requestDevice;
+  GPUAdapter.prototype.requestDevice = async function (d) {
+    const dev = await rd.call(this, d);
+    stage('device', { requiredFeatures: d && d.requiredFeatures ? [...d.requiredFeatures] : [] });
+    dev.addEventListener('uncapturederror', e => { if (gpuErrs.length < 5) { gpuErrs.push(e.error.message); stage('gpu-error', { error: e.error.message.slice(0, 1500) }); } });
+    let shN = 0; // WE-0002 правит WGSL в Rust (crates/we-compat, хук на GPUDevice.prototype); тут только отчёт
+    dev.createShaderModule = desc => { const m = GPUDevice.prototype.createShaderModule.call(dev, desc); const id = shN++;
+      m.getCompilationInfo().then(ci => { const errs = ci.messages.filter(x => x.type === 'error'); if (errs.length && gpuErrs.length < 8) { gpuErrs.push(1);
+        const e0 = errs[0]; const lines = desc.code.split('\n'); const ln = e0.lineNum || 0;
+        stage('shader-error', { id, label: desc.label || '', msgs: errs.slice(0, 3).map(x => `${x.lineNum}:${x.linePos} ${x.message}`), ctx: lines.slice(Math.max(0, ln - 4), ln + 2).join('\n').slice(0, 1200), len: desc.code.length }); } }); return m; };
+    const oce = console.error; console.error = (...a) => { if (gpuErrs.length < 12) { gpuErrs.push(1); stage('console-error', { msg: a.map(String).join(' ').slice(0, 1500) }); } oce(...a); };
+    // GPU memory accounting (estimate) + mapped-range sanity: WebKit returns a short/empty ArrayBuffer from
+    // getMappedRange when a mappedAtCreation buffer could not be allocated; wgpu then throws
+    // `RangeError: Length out of range of buffer` building a view over it (iPhone 11, wk6 crash).
+    window.__weGpuMb = 0; window.__weGpuTexMb = 0; let gpuBytes = 0, texBytes = 0, bigN = 0, shortN = 0;
+    const track = (o, bytes, kind, desc) => { gpuBytes += bytes; window.__weGpuMb = Math.round(gpuBytes / 1048576);
+      const isTex = kind === 'texture'; if (isTex) { texBytes += bytes; window.__weGpuTexMb = Math.round(texBytes / 1048576); }
+      if (bytes >= 16 * 1048576 && bigN++ < 12) stage('gpu-big-alloc', { kind, mb: Math.round(bytes / 1048576), label: (desc && desc.label) || '', live_mb: window.__weGpuMb });
+      const d0 = o.destroy.bind(o); let gone = false; o.destroy = () => { if (!gone) { gone = true; gpuBytes -= bytes; window.__weGpuMb = Math.round(gpuBytes / 1048576); if (isTex) { texBytes -= bytes; window.__weGpuTexMb = Math.round(texBytes / 1048576); } } return d0(); }; return o; };
+    const cb = dev.createBuffer.bind(dev);
+    const bufByLabel = new Map(); window.__weBufTop = () => [...bufByLabel].sort((a, b) => b[1][1] - a[1][1]).slice(0, 8).map(([k, v]) => `${k}:${v[0]}x/${Math.round(v[1] / 1048576)}MB`).join(' ');
+    dev.createBuffer = desc => { const b = cb(desc); { const k = (desc.label || '?') + (desc.mappedAtCreation ? '[m]' : '') + '#' + desc.usage; const v = bufByLabel.get(k) || [0, 0]; v[0]++; v[1] += desc.size || 0; bufByLabel.set(k, v); } track(b, desc.size || 0, desc.mappedAtCreation ? 'buffer-mapped' : 'buffer', desc);
+      const gmr = b.getMappedRange.bind(b);
+      b.getMappedRange = (off, size) => { const ab = gmr(off, size); const want = size !== undefined ? size : (desc.size - (off || 0));
+        if (ab.byteLength < want && shortN++ < 8) stage('mapped-range-short', { want, got: ab.byteLength, buffer_size: desc.size, mapped_at_creation: !!desc.mappedAtCreation, label: desc.label || '', live_mb: window.__weGpuMb, wasm_mb: window.__weWasmMb });
+        return ab; };
+      return b; };
+    const bppOf = f => /rgba32/.test(f) ? 16 : /rgba16|rg32|depth32float-stencil8/.test(f) ? 8 : /^(r8|stencil8)/.test(f) ? 1 : /^(rg8|r16|depth16)/.test(f) ? 2 : 4;
+    const ct = dev.createTexture.bind(dev);
+    dev.createTexture = desc => { const t = ct(desc); const sz = desc.size; const w = sz.width ?? sz[0], h = sz.height ?? sz[1] ?? 1, l = sz.depthOrArrayLayers ?? sz[2] ?? 1;
+      const mips = desc.mipLevelCount || 1; const bytes = w * h * l * bppOf(String(desc.format)) * (desc.sampleCount || 1) * (mips > 1 ? 1.34 : 1);
+      return track(t, bytes, 'texture', desc); };
+    dev.lost.then(i => stage('device-lost', { reason: i.reason, message: i.message }));
+    return dev;
+  };
+}
+let beats = 0; const hb = setInterval(() => { stage('heartbeat', { raf: rafN, wasm_mb: window.__weWasmMb, gpu_live_mb: window.__weGpuMb, gpu_tex_mb: window.__weGpuTexMb, buf_top: window.__weBufTop && window.__weBufTop(), reaped: window.__weReaper && window.__weReaper.reaped, reaped_mb: window.__weReaper && window.__weReaper.reapedMb, canvas: [document.getElementById('we').width, document.getElementById('we').height] }); if (++beats >= 6) clearInterval(hb); }, 5000);
+if (navigator.gpu) navigator.gpu.requestAdapter().then(a => stage('adapter', a ? { features: [...a.features], limits: Object.fromEntries(['maxTextureDimension2D','maxStorageBuffersPerShaderStage','maxComputeWorkgroupStorageSize','maxBufferSize','maxStorageBufferBindingSize','maxColorAttachments'].map(k => [k, a.limits[k]])), info: a.info ? { vendor: a.info.vendor, architecture: a.info.architecture } : null } : { error: 'null adapter' })).catch(e => stage('adapter', { error: String(e) }));
+window.__weReport = (json) => {
+  const r = JSON.parse(json);
+  r.first_frame_ms = r.first_frame_abs_ms - t0; delete r.first_frame_abs_ms;
+  Object.assign(r, env, { load_ms: env.load_ms, steady_frame_ms: window.__weSteady });
+  hud.textContent = `первый кадр ${r.first_frame_ms.toFixed(0)} мс\nкадр p50 ${r.frame_ms_p50.toFixed(1)} / p95 ${r.frame_ms_p95.toFixed(1)} мс\n${r.webgpu ? 'WebGPU' : 'нет WebGPU'} · dpr ${r.dpr}\nотчёт отправлен`;
+  fetch('/report', { method: 'POST', body: JSON.stringify(r) }).catch(() => {});
+};
+window.addEventListener('error', e => { hud.textContent = 'ОШИБКА: ' + e.message;
+  // stack + source position: the only way to tell which glue function threw (e.g. a typed-array view over wasm/mapped memory)
+  const where = { stack: String((e.error && e.error.stack) || '').slice(0, 2000), file: e.filename, line: e.lineno, col: e.colno, wasm_mb: window.__weWasmMb, gpu_live_mb: window.__weGpuMb, raf: rafN };
+  stage('page-error', { error: e.message, ...where });
+  fetch('/report', {method:'POST', body: JSON.stringify({error: e.message, ...where, ...env})}).catch(()=>{}); });
+if (!navigator.gpu) {
+  const msg = isSecureContext
+    ? 'WE-0001 WebGPU недоступен в этом браузере. Подсказка: Safari 26+/Chrome 113+; на iOS проверьте Настройки → Safari → Дополнительно → Feature Flags → WebGPU.'
+    : 'WE-0001 WebGPU недоступен: страница открыта не в защищённом контексте (' + location.origin + '). Подсказка: откройте по https:// или через localhost; для телефона в локальной сети — сертификат dev-фермы.';
+  hud.textContent = msg;
+  fetch('/report', { method: 'POST', body: JSON.stringify({ error: msg, code: 'WE-0001', secure: isSecureContext, ...env }) }).catch(() => {});
+  throw new Error(msg);
+}
+try {
+  const res = performance.getEntriesByType('resource');
+  const mod = await import('./night_light.js');
+  const wasmUrl = new URL('./night_light_bg.wasm', import.meta.url);
+  stage('js-loaded');
+  await mod.default({ module_or_path: wasmUrl });
+  stage('wasm-init-returned');
+} catch (e) {
+  // winit бросает исключение-«управляющий поток» — это нормально
+  if (!String(e).includes('Using exceptions for control flow')) { hud.textContent = 'ОШИБКА: ' + e; fetch('/report',{method:'POST',body:JSON.stringify({error:String(e),...env})}).catch(()=>{}); }
+}
+env.load_ms = performance.now() - t0;
+const w = performance.getEntriesByName(new URL('./night_light_bg.wasm', import.meta.url).href)[0];
+if (w) env.wasm_bytes = w.transferSize;
+hud.textContent = 'рендер…';
+</script></body></html>

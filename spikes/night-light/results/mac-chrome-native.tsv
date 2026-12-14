@@ -1,0 +1,25 @@
+label	query	ok	p50	p95	mean	physical	error	errors
+base (no flash shadow, fog off)	pose=start&dpr=4&bloom=0&bake=0&water=0&fog=0&shadows=off	True	8.4	9.3	None	[3024, 1654]	None	0
+shadow hw 1024	pose=start&dpr=4&bloom=0&bake=0&water=0&fog=0&shadows=hw&spotmap=1024	True	8.3	9.3	None	[3024, 1654]	None	0
+shadow gauss 1024	pose=start&dpr=4&bloom=0&bake=0&water=0&fog=0&shadows=gauss&spotmap=1024	True	8.3	9.2	None	[3024, 1654]	None	0
+shadow temporal 1024	pose=start&dpr=4&bloom=0&bake=0&water=0&fog=0&shadows=temporal&spotmap=1024	True	8.3	9.2	None	[3024, 1654]	None	0
+shadow gauss 2048	pose=start&dpr=4&bloom=0&bake=0&water=0&fog=0&shadows=gauss&spotmap=2048	True	8.3	9.5	None	[3024, 1654]	None	0
+shadow gauss 512	pose=start&dpr=4&bloom=0&bake=0&water=0&fog=0&shadows=gauss&spotmap=512	True	8.3	9.4	None	[3024, 1654]	None	0
+fog we 1/4 x12	pose=start&dpr=4&bloom=0&bake=0&water=0&shadows=gauss&fog=1&fogdiv=4&fogsteps=12	True	8.3	9.4	None	[3024, 1654]	None	0
+fog we 1/4 x24	pose=start&dpr=4&bloom=0&bake=0&water=0&shadows=gauss&fog=1&fogdiv=4&fogsteps=24	False	None	None	None	None	WE-0302	0
+fog we 1/2 x12	pose=start&dpr=4&bloom=0&bake=0&water=0&shadows=gauss&fog=1&fogdiv=2&fogsteps=12	True	9.3	10.7	None	[3024, 1654]	None	0
+fog we 1/1 x12	pose=start&dpr=4&bloom=0&bake=0&water=0&shadows=gauss&fog=1&fogdiv=1&fogsteps=12	True	21.8	22.9	None	[3024, 1654]	None	0
+fog we 1/8 x8	pose=start&dpr=4&bloom=0&bake=0&water=0&shadows=gauss&fog=1&fogdiv=8&fogsteps=8	True	8.3	9.4	None	[3024, 1654]	None	0
+fog bevy x16	pose=start&dpr=4&bloom=0&bake=0&water=0&shadows=gauss&fog=2&fogsteps=16	True	20.3	21.4	None	[3024, 1654]	None	0
+fog bevy x64	pose=start&dpr=4&bloom=0&bake=0&water=0&shadows=gauss&fog=2&fogsteps=64	True	63.6	64.6	None	[3024, 1654]	None	0
+water flat	pose=shore&dpr=4&bloom=0&bake=0&fog=0&water=0	True	8.3	9.3	None	[3024, 1654]	None	0
+water sky	pose=shore&dpr=4&bloom=0&bake=0&fog=0&water=1	True	8.3	9.5	None	[3024, 1654]	None	0
+water planar 1/4	pose=shore&dpr=4&bloom=0&bake=0&fog=0&water=2&waterdiv=4	True	8.3	9.5	None	[3024, 1654]	None	0
+water planar 1/2	pose=shore&dpr=4&bloom=0&bake=0&fog=0&water=2&waterdiv=2	True	8.3	9.7	None	[3024, 1654]	None	0
+bake off	pose=cabin&dpr=4&bloom=0&fog=0&water=0&bake=0	True	8.3	9.3	None	[3024, 1654]	None	0
+bake on	pose=cabin&dpr=4&bloom=0&fog=0&water=0&bake=1	True	8.3	9.3	None	[3024, 1654]	None	0
+base again	pose=start&dpr=4&bloom=0&bake=0&water=0&fog=0&shadows=off	True	8.3	9.1	None	[3024, 1654]	None	0
+preset low dpr2	q=low&pose=start	True	8.3	9.4	None	[3024, 1654]	None	0
+preset medium dpr2	q=medium&pose=start	True	8.3	10.0	None	[3024, 1654]	None	0
+preset high dpr2	q=high&pose=start	True	15.4	16.6	None	[3024, 1654]	None	0
+preset medium walk dpr2	q=medium	True	8.3	9.6	None	[3024, 1654]	None	0

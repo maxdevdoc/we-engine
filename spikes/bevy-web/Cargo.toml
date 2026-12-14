@@ -1,0 +1,21 @@
+[package]
+name = "bevy-web-spike"
+version = "0.0.0"
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[features]
+default = []
+# Полный набор 3D из Bevy (как "3d", без picking/scene/gilrs/audio)
+full = ["bevy/3d"]
+
+[dependencies]
+# Общий набор фич движка (корневой Cargo.toml; 0002 → 0010). glTF спайк не грузит: bevy_gltf убран.
+bevy = { workspace = true }
+serde_json = "1"
+we-snapshot = { path = "../../crates/we-snapshot" }
+we-compat = { path = "../../crates/we-compat" }
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+wasm-bindgen = "=0.2.130"

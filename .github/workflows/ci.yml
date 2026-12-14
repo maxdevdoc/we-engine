@@ -1,0 +1,126 @@
+# CI (goal C1: wasm and native build on every commit; C9: examples are tests, llms-full.txt fresh).
+# Three parallel jobs:
+#   tools   (Linux)  non-GPU crate tests, `we docs --check`, cargo deny
+#   web     (Linux)  release wasm of examples/walker-template through `we build web --release --opt`
+#                    (wasm-bindgen + wasm-opt + brotli; core over 6 MB brotli fails with WE-0800)
+#   native  (macOS)  `cargo check --workspace --all-targets`, Bevy crate tests, doc examples compile
+# Native Bevy runs on macOS: the workspace Bevy feature set has no `x11`/`wayland`, so winit does not build
+# for Linux (and the native target of the engine is the Mac anyway).
+# Locally this machine builds through a crate mirror script; CI uses crates.io directly, always `--locked`.
+# rustfmt: not checked (the tree is not fmt-clean; see AGENTS.md).
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash  # explicit bash = -eo pipefail (`... | tee` fails the step when the command fails)
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: 0
+  CARGO_NET_RETRY: 10
+  RUST_BACKTRACE: short
+  # same toolchain as the dev Mac (edition 2024, let chains)
+  RUST_TOOLCHAIN: "1.100.1"
+
+jobs:
+  tools:
+    name: tools (tests, docs, deny)
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: ${{ env.RUST_TOOLCHAIN }}
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: tools
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - name: "cargo deny: licenses (no GPL/AGPL/LGPL), bans, sources"
+        uses: EmbarkStudios/cargo-deny-action@v2
+        with:
+          command: check licenses bans sources
+      - name: Tests (CLI, MCP, snapshots, cluster builder)
+        run: cargo test --locked -p we-cli -p we-mcp -p we-snapshot -p we-cluster
+      - name: Tests (quality profiles and governor, without Bevy)
+        run: cargo test --locked -p we-quality --no-default-features
+      - name: llms-full.txt is fresh and within 60k tokens (WE-0112)
+        run: |
+          cargo run --locked -q -p we-cli --bin we -- docs --check --json | tee docs.json
+          echo "llms-full.txt: $(jq -r '"\(.tokens_est) tokens (chars/4) of \(.budget_tokens); prelude \(.prelude_items) items"' docs.json)" >> "$GITHUB_STEP_SUMMARY"
+
+  web:
+    name: web (release wasm, size budget)
+    runs-on: ubuntu-latest
+    # wasm-opt -Oz alone takes ~7.5 min on an M1 Pro (80 MB pre-opt wasm); cold cargo adds ~10-15 min on a runner
+    timeout-minutes: 45
+    env:
+      BINARYEN_VERSION: "132"  # = the local npm binaryen (wasm-opt version_132)
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: ${{ env.RUST_TOOLCHAIN }}
+          targets: wasm32-unknown-unknown
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: web
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - name: wasm-bindgen-cli (= the wasm-bindgen version in Cargo.lock)
+        uses: taiki-e/install-action@v2
+        with:
+          tool: wasm-bindgen@0.2.130
+      - name: binaryen (wasm-opt) and brotli
+        run: |
+          curl -sSfL "https://github.com/WebAssembly/binaryen/releases/download/version_${BINARYEN_VERSION}/binaryen-version_${BINARYEN_VERSION}-x86_64-linux.tar.gz" | tar xz -C "$RUNNER_TEMP"
+          echo "WE_WASM_OPT=$RUNNER_TEMP/binaryen-version_${BINARYEN_VERSION}/bin/wasm-opt" >> "$GITHUB_ENV"
+          command -v brotli || (sudo apt-get update -qq && sudo apt-get install -y -qq brotli)
+      - name: we CLI
+        run: cargo build --locked -p we-cli --bin we
+      - name: we build web --release --opt (walker-template)
+        working-directory: examples/walker-template
+        run: |
+          # `we build` runs `$WE_CARGO build --locked ...`; exit 1 on any WE code, incl. WE-0800 over 6 MB brotli
+          ../../target/debug/we build web --release --opt --json > ../../build.json || { cat ../../build.json; exit 1; }
+          jq '{ok, profile, duration_ms, size, warnings}' ../../build.json
+          jq -r '"walker-template release: core \(.size.core_br) B brotli = \(.size.used_pct)% of \(.size.budget_br) B (wasm \(.size.wasm_br) B br, \(.size.wasm_raw) B raw)"' ../../build.json >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: walker-template-build
+          path: build.json
+          if-no-files-found: ignore
+
+  native:
+    name: native (macOS check, Bevy tests, doc examples)
+    runs-on: macos-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: ${{ env.RUST_TOOLCHAIN }}
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: native
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - name: Tests (Bevy crates, facade size, doc examples compile against the facade)
+        # we-doc-examples = every ```rust block of llms.txt / docs/agent-guide.md + the `we new` template;
+        # its `we/audio` feature matches walker-template, so this and the check below share one Bevy feature set
+        run: cargo test --locked -p we -p we-doc-examples -p we-quality -p we-physics -p we-light -p we-probes -p we-compat -p we-clusters-bevy
+      - name: cargo check --workspace --all-targets (native)
+        run: cargo check --locked --workspace --all-targets

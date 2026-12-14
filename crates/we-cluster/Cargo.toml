@@ -1,0 +1,38 @@
+[package]
+name = "we-cluster"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+publish = false
+description = "Offline cluster LOD DAG builder (meshoptimizer clusterlod) and the .wecl runtime format"
+
+[lib]
+name = "we_cluster"
+path = "src/lib.rs"
+
+[[bin]]
+name = "we-cluster"
+path = "src/main.rs"
+
+[dependencies]
+# meshoptimizer 1.3 (MIT) built from vendored C++ via cc; exposes clusterlod (clodBuild). Native-only: the builder runs offline.
+meshopt = "0.7.0"
+gltf = { version = "1.4.1", default-features = false, features = ["utils", "names", "extras"] }
+serde_json = "1"
+# Impostor atlas PNGs (TODO: KTX2/Basis). Already in the lock via Bevy/wgpu examples.
+# default-features = false: same feature set as Bevy's png (image), else -p combos rebuild Bevy (decision 0010).
+png = { version = "0.18", default-features = false }
+# Texture compression for `we-cluster tex` (offline only): basisu (Apache-2.0) via the same crate Bevy's optional
+# `basis-universal` feature uses (MIT OR Apache-2.0). UASTC is encoded once and transcoded here to ASTC 4x4 / BC7 / ETC2,
+# so the wasm runtime needs no transcoder (KTX2 per GPU format, picked by `.wetex`).
+basis-universal = "0.3"
+# JPEG textures inside .glb files (MIT OR Apache-2.0 OR Zlib).
+zune-jpeg = { version = "0.4", default-features = false, features = ["std"] }
+zune-core = { version = "0.4", default-features = false, features = ["std"] }
+
+[dev-dependencies]
+# GPU-vs-CPU cut test (native Metal/Vulkan/DX12); same wgpu as Bevy 0.20.1 (already in Cargo.lock).
+wgpu = { version = "30", default-features = false, features = ["std", "wgsl", "metal", "vulkan", "dx12"] }
+futures-lite = "2"
+# KTX2 reader (same as Bevy's) to check the written containers.
+ktx2 = "0.5"
