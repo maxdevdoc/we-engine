@@ -99,8 +99,9 @@ fn hiz_load(x: u32, y: u32, level: u32) -> f32 {
 }
 
 // Is the world sphere hidden behind the pyramid's depth, seen from the camera (view_from_world, proj) the
-// pyramid was rendered with? 0 = no, 1 = yes, 2 = no answer (the sphere reaches the near plane or lies off
-// that camera's screen). Screen bounds of the sphere: the tangent lines from the eye (Mara & McGuire,
+// pyramid was rendered with? 0 = no, 1 = yes, 2 = no answer: the sphere reaches the near plane (the nearest
+// geometry, the best occluder: it must be drawn early or it never gets into the pyramid), 3 = no answer: it
+// lies off that camera's screen. Screen bounds of the sphere: the tangent lines from the eye (Mara & McGuire,
 // "2D Polyhedral Bounds of a Clipped, Perspective-Projected 3D Sphere", JCGT 2013); CPU mirror + test:
 // `hiz_rect` in render.rs.
 fn hiz_test(cw: vec3<f32>, r: f32, view_from_world: mat4x4<f32>, proj: vec4<f32>) -> u32 {
@@ -120,7 +121,7 @@ fn hiz_test(cw: vec3<f32>, r: f32, view_from_world: mat4x4<f32>, proj: vec4<f32>
     var uv0 = vec2<f32>(min_x * proj.x, -max_y * proj.y) * 0.5 + 0.5 - view.hiz_size.zw;
     var uv1 = vec2<f32>(max_x * proj.x, -min_y * proj.y) * 0.5 + 0.5 + view.hiz_size.zw;
     if (uv1.x <= 0.0 || uv1.y <= 0.0 || uv0.x >= 1.0 || uv0.y >= 1.0) {
-        return 2u;
+        return 3u;
     }
     let size = view.hiz_size.xy;
     let t0 = clamp(uv0, vec2<f32>(0.0), vec2<f32>(1.0)) * size;
@@ -240,7 +241,12 @@ fn select_clusters(@builtin(global_invocation_id) gid: vec3<u32>) {
         }
         return;
     }
-    if (occlusion && view.hiz.y != 0u && hiz_test(sphere.xyz, sphere.w, view.hiz_prev_view, view.hiz_prev_proj) != 0u) {
+    var hidden = 0u;
+    if (occlusion && view.hiz.y != 0u) {
+        hidden = hiz_test(sphere.xyz, sphere.w, view.hiz_prev_view, view.hiz_prev_proj);
+    }
+    // hidden last frame, or not on last frame's screen (the camera turned): the late pass decides
+    if (hidden == 1u || hidden == 3u) {
         let k = atomicAdd(&args.cands, 1u);
         if (k < arrayLength(&cands) / 2u) {
             cands[k * 2u] = ci | (wants << 31u);
