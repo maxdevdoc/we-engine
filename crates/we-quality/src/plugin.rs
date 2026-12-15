@@ -247,8 +247,12 @@ fn govern(
     shared: Option<Res<GpuTimingShared>>,
     mut carry: Local<f32>,
     feed_last: Res<FeedLast>,
+    mut wall: Local<Option<bevy::platform::time::Instant>>,
 ) {
     new.0.clear();
+    // The frame interval the player sees: the wall clock, not `Time` (pinned-pose runs step time by a fixed 1/60 s).
+    let now = bevy::platform::time::Instant::now();
+    let wall_ms = wall.replace(now).map(|prev| now.duration_since(prev).as_secs_f32() * 1000.0);
     // frames recorded from now on render with the current knobs (also after an MSAA decision made outside `govern`)
     let publish = |g: &Governor| {
         if let Some(sh) = &shared {
@@ -270,6 +274,9 @@ fn govern(
         return;
     }
     let frame_ms = dt * 1000.0;
+    if let Some(ms) = wall_ms {
+        gov.observe_frame(ms);
+    }
     let mut samples = vec![];
     if feed_last.0 {
         samples.push(FrameSample { dt_s: dt, gpu_ms: t.gpu_last(), frame_ms, gpu_epoch: None });

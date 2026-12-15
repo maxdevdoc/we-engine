@@ -544,6 +544,6 @@ mod tests {
         assert!(v.ready());
         let (ru, _) = v.lines();
         assert!(ru.starts_with("Готово для iPhone 11 (оценка: Mac Chrome без устройства): p95 31 мс (бюджет 33,3)"), "{ru}");
-        assert!(ru.contains("заменено 11 вещей") && ru.contains("самое заметное — разрешение 3D 1 → 0,67 (FLIP 0,04)"), "{ru}");
+        assert!(ru.contains("заменено 12 вещей") && ru.contains("самое заметное — разрешение 3D 1 → 0,67 (FLIP 0,04)"), "{ru}");
     }
 }

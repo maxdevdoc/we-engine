@@ -775,8 +775,8 @@ mod tests {
         let subs = plan.substitutions();
         let ids: Vec<&str> = subs.iter().map(|s| s.id.as_str()).collect();
         // iphone-11 starts with lean TAA (MSAA off) at 0.67 (decision 0021)
-        // iPhone profiles start with the hardware 2x2 shadow filter (ADR 0024)
-        assert_eq!(ids, ["resolution_scale", "msaa", "cluster_lod_px", "shadow_map_size", "shadow_cascades", "point_shadows", "shadow_filter", "fog", "reflections", "texture_format", "physics"]);
+        // iPhone profiles start with the hardware 2x2 shadow filter (ADR 0024); iphone-11 with 512 px point shadows (ADR 0027)
+        assert_eq!(ids, ["resolution_scale", "msaa", "cluster_lod_px", "shadow_map_size", "shadow_cascades", "point_shadows", "point_shadow_size", "shadow_filter", "fog", "reflections", "texture_format", "physics"]);
         let res = &subs[0];
         assert_eq!((res.from.clone(), res.to.clone()), (json!(1.0), json!(0.67)));
         // revert = chosen set with resolution back at 1; alone = max set with only resolution 0.67
@@ -784,11 +784,12 @@ mod tests {
         assert!(res.alone_query.contains("knobs=res:0.67,lod:1,shadow:4096,casc:4,fog:high"), "{}", res.alone_query);
         assert!(res.alone_query.contains("texfmt=rgba") && res.revert_query.contains("texfmt=astc"));
         // fog medium since ADR 0022 (1/4 resolution, 12 steps)
-        assert!(subs[7].to_ru.contains("1/4") && subs[7].to_ru.contains("12 шагов"), "{}", subs[7].to_ru);
+        assert!(subs[8].to_ru.contains("1/4") && subs[8].to_ru.contains("12 шагов"), "{}", subs[8].to_ru);
         assert_eq!((subs[5].from.clone(), subs[5].to.clone()), (json!(4), json!(1)));
-        assert_eq!((subs[6].from.clone(), subs[6].to.clone()), (json!("gauss"), json!("hw")));
-        assert!(subs[6].revert_query.contains("sfilter:gauss") && subs[6].alone_query.contains("sfilter:hw"));
-        assert_eq!(subs[10].to_ru, "60 Гц, 6 подшагов, 3 итер., до 4 деформ., заморозка 40 м");
+        assert_eq!(subs[6].to, json!(512));
+        assert_eq!((subs[7].from.clone(), subs[7].to.clone()), (json!("gauss"), json!("hw")));
+        assert!(subs[7].revert_query.contains("sfilter:gauss") && subs[7].alone_query.contains("sfilter:hw"));
+        assert_eq!(subs[11].to_ru, "60 Гц, 6 подшагов, 3 итер., до 4 деформ., заморозка 40 м");
         // a desktop profile at max quality: only the texture format (BC7 vs RGBA8) and physics remain
         let d = Plan::emulated(&DeviceProfile::load("desktop-mid").unwrap());
         let ids: Vec<String> = d.substitutions().into_iter().map(|s| s.id).collect();

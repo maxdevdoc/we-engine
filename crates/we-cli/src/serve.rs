@@ -569,6 +569,31 @@ fn served_beacon(ctx: &Ctx, req: &Req, rel: &str, ip: &str) {
     append(ctx, &format!("runs/{run}.jsonl"), &ev.to_string());
 }
 
+/// A run page is requested once. A second request of the same `?run=` page later than this is a tab the browser
+/// restored: iOS Safari reopens its tabs on every `devicectl ... --terminate-existing` launch, so the tab of a run
+/// that never got to close itself (died or timed out while loading) reloads the whole game next to every later
+/// run (found 2026-12-14: one such tab had reloaded 52 times during a review session, ADR 0027).
+const STALE_RELOAD_MS: u64 = 30_000;
+/// What a stale run tab gets instead of the game: it reports and closes itself.
+const STALE_TAB_HTML: &str = "<!doctype html><meta charset=utf-8><title>we: finished run</title><body style=\"background:#111;color:#888;font:14px system-ui\">This run is over (stale tab).<script>\
+const q=new URLSearchParams(location.search);const b=JSON.stringify({stage:'stale-tab-close',run:q.get('run'),history:history.length});\
+fetch('/report',{method:'POST',body:b}).catch(()=>{}).then(()=>{try{window.close()}catch(e){}});</script>";
+
+/// The run id when this request is a reload of a run page long after its first load (see [`STALE_RELOAD_MS`]).
+/// Not for snapshot pages (they reload per pose with `&then=`) nor `&keep=1` (`--keep-open`: a person debugging).
+fn stale_run_page(ctx: &Ctx, req: &Req, rel: &str) -> Option<String> {
+    if !(rel.is_empty() || rel == "index.html") || ["keep", "snapshot", "then"].iter().any(|k| req.query.contains_key(*k)) {
+        return None;
+    }
+    let run = sanitize(req.query.get("run").filter(|s| !s.is_empty())?);
+    let now = unix_ms();
+    let log = std::fs::read_to_string(ctx.state.join(format!("runs/{run}.jsonl"))).ok()?;
+    log.lines()
+        .filter_map(|l| serde_json::from_str::<Value>(l).ok())
+        .any(|l| l["stage"] == "served" && l["path"] == "/" && l["_t"].as_u64().is_some_and(|t| now.saturating_sub(t) > STALE_RELOAD_MS))
+        .then_some(run)
+}
+
 fn route<S: Read + Write>(ctx: &Ctx, s: &mut S, req: &Req, ip: &str) -> std::io::Result<()> {
     match (req.method.as_str(), req.path.as_str()) {
         ("OPTIONS", _) => respond(
@@ -689,6 +714,11 @@ fn route<S: Read + Write>(ctx: &Ctx, s: &mut S, req: &Req, ip: &str) -> std::io:
         ("GET" | "HEAD", p) => {
             let head = req.method == "HEAD";
             let rel = p.trim_start_matches('/');
+            if let Some(run) = stale_run_page(ctx, req, rel) {
+                let ev = json!({ "stage": "stale-tab", "run": run, "ua": req.headers.get("user-agent"), "_ip": ip, "_t": unix_ms() });
+                append(ctx, &format!("runs/{run}.jsonl"), &ev.to_string());
+                return respond(s, 200, "text/html", &[("Cache-Control", "no-store")], STALE_TAB_HTML.as_bytes(), head);
+            }
             served_beacon(ctx, req, rel, ip);
             if rel.split('/').any(|seg| {
                 seg == ".." || seg.starts_with('.') && seg.len() > 1 && seg != ".well-known"
@@ -768,6 +798,17 @@ mod tests {
             r.starts_with("HTTP/1.1 200") && r.contains("no-store") && r.ends_with("<h1>hi</h1>"),
             "{r}"
         );
+        // a reload right away is still the game; the reload of a run page first served long ago is a restored tab
+        assert!(req(port, b"GET /?run=x HTTP/1.1\r\nConnection: close\r\n\r\n").ends_with("<h1>hi</h1>"));
+        let old = json!({ "stage": "served", "path": "/", "run": "old", "_t": unix_ms() - STALE_RELOAD_MS - 1000 });
+        std::fs::write(root.join(".we/runs/old.jsonl"), format!("{old}\n")).unwrap();
+        let r = req(port, b"GET /?run=old&profile=iphone-11 HTTP/1.1\r\nConnection: close\r\n\r\n");
+        assert!(r.starts_with("HTTP/1.1 200") && r.contains("stale tab") && r.contains("window.close()") && !r.contains("<h1>hi</h1>"), "{r}");
+        assert!(std::fs::read_to_string(root.join(".we/runs/old.jsonl")).unwrap().contains("\"stage\":\"stale-tab\""));
+        for q in ["keep=1", "snapshot=1&pose=a&then=b"] {
+            let r = req(port, format!("GET /?run=old&{q} HTTP/1.1\r\nConnection: close\r\n\r\n").as_bytes());
+            assert!(r.ends_with("<h1>hi</h1>"), "{q}: {r}");
+        }
         let r = req(
             port,
             b"GET /a.wasm HTTP/1.1\r\nAccept-Encoding: gzip, br\r\nConnection: close\r\n\r\n",

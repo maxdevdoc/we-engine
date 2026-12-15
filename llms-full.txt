@@ -207,7 +207,12 @@ The governor keeps the profile's GPU budget (iphone-15: 30 fps) by lowering qual
 reports every step (`governor.vs_start` = what was replaced; `governor.ladder`, `governor.start_level`). `?gov=0`
 measures without it. GPU readbacks lag the knobs (Chrome under load: ~5 frames), so each sample carries the knob epoch of
 its frame and samples of the previous rung are dropped (`governor.stale_gpu_samples`); far over budget it steps 2 rungs
-as soon as every fresh sample is over (B-like load on Mac Chrome: ~0.6 s per step, settles on the best rung that fits). Volumetric fog (`fog`: high = 1/2 res × 24 steps, medium = 1/4 × 12, low = 1/8 × 8, off = distance
+as soon as every fresh sample is over (B-like load on Mac Chrome: ~0.6 s per step, settles on the best rung that fits). A down-step
+has to buy something: phones change the GPU clock with the load, so the measured GPU time can stay the same across
+rungs (iPhone 11: 25.3-25.9 ms from resolution 0.5 to 0.85 at a 33 ms frame, ADR 0027). When frame intervals are on
+time (median <= frame budget x 1.15 and p95 <= x 1.5, `governor.frame_p95_ms`) and a step does not lower the median GPU time by 5 %, it
+is undone and the next try waits 60 s, doubling each time (`governor.undone_steps`); with late frames the governor
+goes down as before. Volumetric fog (`fog`: high = 1/2 res × 24 steps, medium = 1/4 × 12, low = 1/8 × 8, off = distance
 fog only) carries the flashlight beam and light shafts: the built-in ladders give up high early (expensive) and
 medium/low last. Start fog per profile: mac-m1/desktop/iphone-15/16e high, iphone-11 and android-mid medium.
 

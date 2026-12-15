@@ -89,6 +89,24 @@ pub struct WalkInput {
     pub touch: bool,
 }
 
+/// Frames a new [`WalkerCamera`] has existed without rendering (see [`start_walker_camera`]).
+#[derive(Component)]
+pub(crate) struct CameraWarmup(u8);
+
+/// The walker's camera renders from the third frame of its life. It is spawned bare (4x MSAA, no HDR, the window
+/// as its target) and gets its real configuration over the next frame: MSAA, render target and upscaler from the
+/// quality plugin, HDR and bloom from the atmosphere. A frame rendered before that builds pipelines no later frame
+/// uses: the sky at 4x MSAA into an sRGB target was 1.7 s of cold shader compile on iPhone 11 (ADR 0027).
+pub(crate) fn start_walker_camera(mut commands: Commands, mut cams: Query<(Entity, &mut Camera, &mut CameraWarmup)>) {
+    for (e, mut cam, mut warm) in &mut cams {
+        warm.0 += 1;
+        if warm.0 > 2 {
+            cam.is_active = true;
+            commands.entity(e).remove::<CameraWarmup>();
+        }
+    }
+}
+
 pub(crate) fn spawn_walker_parts(
     mut commands: Commands,
     q: Query<(Entity, &Walker), Added<Walker>>,
@@ -101,7 +119,18 @@ pub(crate) fn spawn_walker_parts(
         let proj = Projection::Perspective(PerspectiveProjection { fov: w.fov_deg.to_radians(), near: 0.05, far: 500.0, ..default() });
         let cam_t = Transform::from_xyz(0.0, w.eye_height, 0.0).with_rotation(Quat::from_rotation_x(w.pitch));
         let cam = commands
-            .spawn((Camera3d::default(), proj, cam_t, WalkerCamera, GovernedCamera, Msaa::Sample4, bevy::camera::ShadowLodOrigin, ChildOf(e)))
+            .spawn((
+                Camera3d::default(),
+                Camera { is_active: false, ..default() },
+                CameraWarmup(0),
+                proj,
+                cam_t,
+                WalkerCamera,
+                GovernedCamera,
+                Msaa::Sample4,
+                bevy::camera::ShadowLodOrigin,
+                ChildOf(e),
+            ))
             // mirrors follow this camera; it sees the mirror layer
             .insert(we_light::water::ReflectedCamera)
             .id();
