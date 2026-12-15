@@ -236,6 +236,89 @@ pub struct ClusterSettings {
     /// Count which streamed levels are still in use (select.wgsl `keep`): set by the streamer when it is close to
     /// its GPU memory budget and needs to choose what to evict (one more atomic per refined cluster otherwise).
     pub stream_keep_feedback: bool,
+    /// Occlusion culling of clusters in main views (decision 0028): clusters hidden in last frame's depth
+    /// pyramid wait for this frame's pyramid (built after the early cluster draw and Bevy's opaque pass) and
+    /// are drawn only if it does not hide them either. Exact (no cluster that changes a pixel is dropped);
+    /// costs a pyramid build, a second small selection and one more render pass per view. Needs the indexed
+    /// path and a perspective camera; mirrored and shadow views are never tested. `?hiz=0|1|auto` in the facade.
+    pub occlusion_culling: OcclusionCulling,
+}
+
+/// See [`ClusterSettings::occlusion_culling`].
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum OcclusionCulling {
+    Off,
+    On,
+    /// On where it pays: only in views without MSAA (with it the extra render pass costs more than the culled
+    /// triangles save, ADR 0028), and while fewer than [`OCCLUSION_MIN_TRIANGLES`] triangles a frame are culled
+    /// (the passes cost more than that saves) they are skipped for [`OCCLUSION_SUSPEND_FRAMES`] frames, then probed
+    /// again for a few frames. Every state draws the same picture.
+    #[default]
+    Auto,
+}
+
+/// `Auto`: culled triangles a frame (mean over the window) below which occlusion culling is suspended. Measured on
+/// iPhone 11 (ADR 0028): the pyramid and the late pass cost about 1.3 ms a frame whatever they cull, culling pays
+/// about 4 ms per million triangles, break-even near 350 K (27 K culled: +1.3 ms, 142 K: +0.85, 415 K: -0.3,
+/// 473 K: -1.2).
+pub const OCCLUSION_MIN_TRIANGLES: u64 = 350_000;
+/// `Auto`: frames a suspension lasts before the next probe, the probe's length, and the measuring window while on.
+pub const OCCLUSION_SUSPEND_FRAMES: u32 = 240;
+pub const OCCLUSION_PROBE_FRAMES: u32 = 8;
+pub const OCCLUSION_WINDOW_FRAMES: u32 = 90;
+/// Frames ignored after (re)starting: the first pyramid, the deferred set converging, the readback lag.
+const OCCLUSION_SETTLE_FRAMES: u32 = 6;
+
+/// `Auto` has suspended occlusion culling (written by the main world, read by the render world's prepare).
+pub(crate) static OCCLUSION_SUSPENDED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+#[derive(Default)]
+struct OcclusionAuto {
+    suspended_for: u32,
+    probing: bool,
+    window: u32,
+    culled: u64,
+    frames: u32,
+    last_readback: u64,
+}
+
+/// [`OcclusionCulling::Auto`]: suspend the occlusion passes while they cull too little to pay for themselves.
+fn occlusion_auto(settings: Res<ClusterSettings>, stats: Res<ClusterStats>, mut st: Local<OcclusionAuto>) {
+    use std::sync::atomic::Ordering::Relaxed;
+    if settings.occlusion_culling != OcclusionCulling::Auto {
+        OCCLUSION_SUSPENDED.store(false, Relaxed);
+        *st = OcclusionAuto::default();
+        return;
+    }
+    if st.suspended_for > 0 {
+        st.suspended_for -= 1;
+        if st.suspended_for == 0 {
+            OCCLUSION_SUSPENDED.store(false, Relaxed);
+            *st = OcclusionAuto { probing: true, last_readback: st.last_readback, ..default() };
+        }
+        return;
+    }
+    // only frames with fresh counters of a view that culls
+    if stats.hiz_views == 0 || stats.readbacks == st.last_readback {
+        return;
+    }
+    st.last_readback = stats.readbacks;
+    st.window += 1;
+    if st.window <= OCCLUSION_SETTLE_FRAMES {
+        return;
+    }
+    st.culled += stats.occlusion_culled_triangles;
+    st.frames += 1;
+    let len = if st.probing { OCCLUSION_PROBE_FRAMES } else { OCCLUSION_WINDOW_FRAMES };
+    if st.window >= OCCLUSION_SETTLE_FRAMES + len {
+        let per_frame = st.culled / st.frames.max(1) as u64;
+        let last_readback = st.last_readback;
+        *st = OcclusionAuto { last_readback, window: OCCLUSION_SETTLE_FRAMES, ..default() };
+        if per_frame < OCCLUSION_MIN_TRIANGLES {
+            OCCLUSION_SUSPENDED.store(true, Relaxed);
+            st.suspended_for = OCCLUSION_SUSPEND_FRAMES;
+        }
+    }
 }
 
 /// LOD threshold multiplier for one camera's cut (extra views: reflection probes, minimaps...).
@@ -262,6 +345,7 @@ impl Default for ClusterSettings {
             shadow_cache_pad: 0.2,
             debug_flags: 0,
             stream_keep_feedback: false,
+            occlusion_culling: OcclusionCulling::Auto,
         }
     }
 }
@@ -307,6 +391,21 @@ pub struct ClusterStats {
     /// 0 when the device has no `timestamp-query` (Safari without the flag, some drivers).
     pub gpu_select_ms: f32,
     pub gpu_draw_ms: f32,
+    /// Occlusion culling (main views, read-back frame): views using it; clusters of the cut inside the frustum
+    /// (`tested`); those last frame's pyramid did not show as visible (`deferred` to the late pass); deferred
+    /// ones this frame's pyramid let through and the late pass drew (`late`); the rest (`culled`) and their
+    /// triangles.
+    /// `hiz_views` is 0 while [`OcclusionCulling::Auto`] has it suspended.
+    pub hiz_views: u32,
+    pub occlusion_tested: u64,
+    pub occlusion_deferred: u64,
+    pub occlusion_late: u64,
+    pub occlusion_culled: u64,
+    pub occlusion_culled_triangles: u64,
+    pub occlusion_late_triangles: u64,
+    /// GPU time of the pyramid build (level 0 + mips) and of the late selection + late draw pass (first view), ms.
+    pub gpu_hiz_ms: f32,
+    pub gpu_late_ms: f32,
     /// CPU time of the last frame's cluster extraction (main -> render world copy, per-instance matrices) and
     /// prepare (per-view CPU frustum culling, uniform/instance uploads), ms. On wasm everything is one thread.
     pub cpu_extract_ms: f32,
@@ -344,9 +443,9 @@ impl Plugin for WeClustersPlugin {
             .init_resource::<ImpostorAtlases>()
             .init_resource::<AssetMaterials>()
             .insert_resource(shared.clone())
-            .add_systems(PreUpdate, publish_stats)
+            .add_systems(PreUpdate, (publish_stats, occlusion_auto).chain())
             .init_resource::<shadow_cache::StableCascades>()
-            .add_systems(PostUpdate, ((load_impostor_atlases, build_atlas_mips).chain(), load_asset_materials))
+            .add_systems(PostUpdate, ((load_impostor_atlases, build_atlas_mips).chain(), load_asset_materials, depth_readable))
             .add_systems(
                 PostUpdate,
                 shadow_cache::stabilize_cascades
@@ -359,6 +458,20 @@ impl Plugin for WeClustersPlugin {
     fn finish(&self, app: &mut App) {
         // After the renderer exists: the loader needs the device's compressed formats.
         app.init_asset_loader::<WetexLoader>();
+    }
+}
+
+/// Occlusion culling reads the camera's depth buffer in a shader (the pyramid's level 0).
+fn depth_readable(settings: Res<ClusterSettings>, mut cams: Query<&mut Camera3d>) {
+    use bevy::render::render_resource::TextureUsages;
+    if settings.occlusion_culling == OcclusionCulling::Off || !settings.indexed {
+        return;
+    }
+    for mut c in &mut cams {
+        let usage = TextureUsages::from_bits_retain(c.depth_texture_usages.0);
+        if !usage.contains(TextureUsages::TEXTURE_BINDING) {
+            c.depth_texture_usages = (usage | TextureUsages::TEXTURE_BINDING).into();
+        }
     }
 }
 

@@ -18,6 +18,10 @@ struct ArgsRo {
     wg_z: u32,
     vertex_count: u32,
     instance_count: u32, // visible slots (clamped)
+    _other: array<u32, 23>,
+    // slots to expand in this dispatch: all of them, or (late pass of occlusion culling) the ones added by `select_late`
+    expand_base: u32,
+    expand_end: u32,
 }
 
 @group(0) @binding(0) var<storage, read> clusters: array<u32>;
@@ -32,8 +36,8 @@ fn expand(
     @builtin(num_workgroups) nwg: vec3<u32>,
     @builtin(local_invocation_index) lid: u32,
 ) {
-    let slot = wid.y * nwg.x + wid.x;
-    if (slot >= args.instance_count) {
+    let slot = args.expand_base + wid.y * nwg.x + wid.x;
+    if (slot >= args.expand_end) {
         return;
     }
     let base = visible[slot * 3u + 2u];
