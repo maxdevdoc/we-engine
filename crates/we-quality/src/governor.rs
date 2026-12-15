@@ -14,6 +14,13 @@
 //! * **No oscillation**: a down-step within `fail_window_s` after an up-step doubles the hold for that upgrade.
 //! * **Thermal**: at an unchanged rung, a smoothed p95 rising above the early baseline × `rise_ratio` for
 //!   `sustained_s` is reported; with `HoldUpgrades` it also blocks upgrades for `hold_s`.
+//! * **A down-step has to buy something** (ADR 0027): on phones the GPU changes its clock with the load, so
+//!   over a wide range of settings the measured GPU time stays where it was (iPhone 11: 25.3-25.9 ms from
+//!   resolution 0.5 to 0.85 at a 33 ms frame). When the frame intervals ([`Governor::observe_frame`]) were on time
+//!   (p95 <= frame budget × [`FRAMES_LATE_RATIO`]) before a down-step and still are after it, and the median GPU
+//!   time did not fall by [`STEP_MIN_GAIN`], the step is undone and further down-steps wait [`STEP_HOLD_S`]
+//!   (doubling after each such step, at most 16×) or until frames are late. One step is judged at a time. Without
+//!   `observe_frame` this rule is off.
 //! * Every change is a [`Decision`] with knob old → new, reason and the measured p95.
 
 use crate::profile::{DeviceProfile, Knobs, ThermalAction};
@@ -153,6 +160,21 @@ struct Thermal {
 
 const MAX_LOG: usize = 512;
 
+/// Frame intervals are "late" when their median is above the frame budget × [`FRAMES_LATE_P50`] (most frames miss
+/// their slot) or their p95 above the budget × this (30 fps: 50 ms, one frame in twenty takes three refreshes of a
+/// 60 Hz display). Measured on iPhone 11 at a 33 ms frame (ADR 0027): p50 33-34 / p95 36-42 ms whatever the load
+/// while the GPU keeps up, 43-47 / 51-55 ms when it does not.
+pub const FRAMES_LATE_RATIO: f32 = 1.5;
+pub const FRAMES_LATE_P50: f32 = 1.15;
+/// A down-step taken while frames were on time must lower the median GPU time by at least this share, else it is
+/// undone (the median: p95 of a window moves by this much on its own).
+pub const STEP_MIN_GAIN: f32 = 0.05;
+/// After an undone down-step: seconds before the next one may be tried while frames stay on time.
+pub const STEP_HOLD_S: f64 = 60.0;
+/// Frame intervals kept for the "on time" test, and how many are enough to say.
+const FRAME_WINDOW: usize = 120;
+const FRAME_MIN: usize = 60;
+
 #[derive(Debug, Clone)]
 pub struct Governor {
     profile: DeviceProfile,
@@ -188,6 +210,18 @@ pub struct Governor {
     epoch: u64,
     /// GPU samples of an older epoch dropped so far (stale readbacks).
     stale: u64,
+    /// Intervals of the last frames ([`Governor::observe_frame`]).
+    frames: Rolling,
+    /// A down-step taken while frames were on time: (level before, median GPU ms before), until its first full window.
+    trial: Option<(usize, f32)>,
+    /// [`Governor::observe_frame`] is in use.
+    frames_fed: bool,
+    /// No down-step before this time while frames are on time (after an undone step).
+    hold_down_until: f64,
+    /// Multiplier of [`STEP_HOLD_S`]: doubles with every undone step, back to 1 when a step lowers the GPU time.
+    hold_backoff: f64,
+    /// Down-steps undone so far.
+    undone: u32,
 }
 
 impl Governor {
@@ -224,6 +258,12 @@ impl Governor {
             last_p95: None,
             epoch: 0,
             stale: 0,
+            frames: Rolling::new(FRAME_WINDOW),
+            trial: None,
+            frames_fed: false,
+            hold_down_until: 0.0,
+            hold_backoff: 1.0,
+            undone: 0,
             profile,
         }
     }
@@ -319,6 +359,28 @@ impl Governor {
     /// GPU samples dropped because they were recorded before the last knob change.
     pub fn stale_samples(&self) -> u64 {
         self.stale
+    }
+    /// One frame interval of the wall clock, ms: call it for every frame (GPU samples may come for every N-th frame only, and on iOS
+    /// those are the slow ones: a timed frame does not overlap the next). Lets the governor see whether the player
+    /// gets the frames in time, which the GPU time alone does not say on devices that scale the GPU clock.
+    pub fn observe_frame(&mut self, frame_ms: f32) {
+        if frame_ms.is_finite() && frame_ms > 0.0 {
+            self.frames.push(frame_ms);
+            self.frames_fed = true;
+        }
+    }
+    /// p95 of the last frame intervals (about 4 s at 30 fps), once enough of them were seen.
+    pub fn frame_p95(&self) -> Option<f32> {
+        if self.frames.len() >= FRAME_MIN { self.frames.p95() } else { None }
+    }
+    /// Whether frames arrive in time (see [`FRAMES_LATE_RATIO`]); `None` while unknown.
+    fn frames_on_time(&self) -> Option<bool> {
+        let b = self.profile.frame_budget_ms;
+        self.frame_p95().map(|p| p <= b * FRAMES_LATE_RATIO && self.frames.p50().is_some_and(|m| m <= b * FRAMES_LATE_P50))
+    }
+    /// Down-steps undone because they did not lower the GPU time while frames were on time.
+    pub fn undone_steps(&self) -> u32 {
+        self.undone
     }
 
     fn budget(&self, src: Source) -> f32 {
@@ -438,10 +500,40 @@ impl Governor {
         if !self.enabled {
             return;
         }
+        // The first full window after a down-step taken while frames were on time: did it buy anything?
+        if full && let Some((from, before)) = self.trial.take() {
+            let now = self.window.p50().unwrap_or(p95);
+            if src == Source::Gpu && from < self.level && self.frames_on_time() == Some(true) && now > before * (1.0 - STEP_MIN_GAIN) {
+                let hold = STEP_HOLD_S * self.hold_backoff;
+                self.hold_down_until = self.t + hold;
+                self.hold_backoff = (self.hold_backoff * 2.0).min(16.0);
+                self.undone += 1;
+                let reason = format!(
+                    "rung {} bought nothing: median GPU {before:.1} → {now:.1} ms with frames on time (p95 {:.0} ms): the GPU time is not bound by the load here (clock scaling); next try in {hold:.0} s or when frames are late",
+                    self.level,
+                    self.frame_p95().unwrap_or(0.0)
+                );
+                self.change_level(from, DecisionKind::Up, reason, p95, budget, src);
+                return;
+            }
+            self.hold_backoff = 1.0;
+        }
         let g = self.profile.governor.clone();
         if p95 > down_th {
             self.under_since = None;
             if self.last_down_t.is_some_and(|d| self.t - d < g.down_cooldown_s as f64) {
+                return;
+            }
+            // an undone step a moment ago: no new try while the player gets the frames in time
+            // ADR 0027: with frames on time a step has to prove itself. Not known yet whether they are (the
+            // first frames): wait, unless far over budget. An undone step a moment ago, or a step still
+            // being judged: no new one while frames are not late.
+            let on_time = if src == Source::Gpu && self.frames_fed { self.frames_on_time() } else { Some(false) };
+            if on_time.is_none() && p95 <= budget * g.panic_ratio {
+                return;
+            }
+            let on_time = on_time == Some(true);
+            if on_time && (self.t < self.hold_down_until || self.trial.is_some()) {
                 return;
             }
             if self.level >= self.max_level() {
@@ -491,7 +583,11 @@ impl Governor {
                 src_name(src),
                 if steps > 1 { format!(" (> {:.0}% of budget: 2 rungs)", g.panic_ratio * 100.0) } else { String::new() }
             ) + &note;
+            let (from, median) = (self.level, self.window.p50());
             self.change_level(to, DecisionKind::Down, reason, p95, budget, src);
+            if on_time {
+                self.trial = median.map(|m| (from, m));
+            }
         } else if p95 < up_th && self.level > 0 {
             if !full || self.t < self.thermal.hold_until {
                 return;
@@ -546,6 +642,8 @@ impl Governor {
         self.window_s = 0.0;
         self.frames_since_change = 0;
         self.under_since = None;
+        // (the frame window is kept: a few slow frames right after a change must not read as "late")
+        self.trial = None;
         self.pending_ratio = Some((from, p95, self.t));
         match kind {
             DecisionKind::Down => self.last_down_t = Some(self.t),
@@ -630,6 +728,8 @@ impl Governor {
             "budget_ms": self.source.map(|s| self.budget(s)),
             "thermal_events": self.thermal.events,
             "stale_gpu_samples": self.stale,
+            "undone_steps": self.undone,
+            "frame_p95_ms": self.frame_p95(),
             "decision_count": self.log.len() + self.log_dropped,
             "decisions": recent,
             "t_s": self.t,

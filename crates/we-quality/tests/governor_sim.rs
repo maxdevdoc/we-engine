@@ -464,3 +464,69 @@ fn stale_samples_of_the_old_rung_do_not_step_further() {
         }
     }
 }
+
+// ---------------------------------------------------------------- a GPU that scales its clock (ADR 0027)
+
+/// The engine's feed on a phone: every frame's interval to `observe_frame`, a GPU sample for every 8th frame.
+/// `gpu(level, noise)` and `frame(noise)` are in ms; returns the seconds spent at each level.
+fn drive(gov: &mut Governor, secs: f64, gpu: impl Fn(usize, f32) -> f32, frame: impl Fn(f32) -> f32) -> Vec<f64> {
+    let mut rng = Rng(0x2545f4914f6cdd1d);
+    let mut at = vec![0.0; gov.max_level() + 1];
+    let (mut t, mut carry, mut n) = (0.0f64, 0.0f32, 0u64);
+    while t < secs {
+        let f = frame(rng.f());
+        gov.observe_frame(f);
+        t += f as f64 / 1000.0;
+        at[gov.level()] += f as f64 / 1000.0;
+        carry += f / 1000.0;
+        n += 1;
+        if n % 8 == 0 {
+            // 15 % of the samples are 20 % slower: p95 sits ~20 % over the median, as measured on iPhone 11
+            let noise = (0.95 + 0.1 * rng.f()) * if rng.f() < 0.15 { 1.2 } else { 1.0 };
+            let g = gpu(gov.level(), noise);
+            gov.tick(FrameSample { dt_s: std::mem::take(&mut carry), gpu_ms: Some(g), frame_ms: f, gpu_epoch: Some(gov.epoch()) });
+        }
+    }
+    at
+}
+
+/// iPhone 11 at a 33 ms frame (ADR 0027): GPU p50 25.5 ms whatever the rung, frames on time. The governor tries a
+/// rung, sees that it bought nothing, takes it back and waits longer before each next try.
+#[test]
+fn a_down_step_that_buys_nothing_is_undone() {
+    let p = DeviceProfile::load("iphone-11").unwrap();
+    let mut gov = Governor::new(p.clone());
+    let at = drive(&mut gov, 600.0, |_, n| 25.5 * n, |r| 31.5 + 4.0 * r + if r > 0.97 { 6.0 } else { 0.0 });
+    let downs = gov.decisions().iter().filter(|d| d.kind == DecisionKind::Down).count();
+    assert!(gov.undone_steps() >= 2, "{:#?}", gov.decisions());
+    assert_eq!(downs as u32, gov.undone_steps() + (gov.level() > 0) as u32, "every try was taken back: {:#?}", gov.decisions());
+    // tries at about 0, 60, 180, 420 s: 4 in 10 minutes, not a walk down the ladder
+    assert!(downs <= 5, "{downs} down-steps: {:#?}", gov.decisions());
+    assert!(gov.decisions().iter().all(|d| d.level_to <= 1), "{:#?}", gov.decisions());
+    assert!(at[0] > 0.85 * 600.0, "at the start knobs only {:.0} s of 600", at[0]);
+    let undo = gov.decisions().iter().find(|d| d.kind == DecisionKind::Up).unwrap();
+    assert!(undo.reason.contains("bought nothing"), "{}", undo.reason);
+}
+
+/// The same GPU numbers with late frames (45-52 ms): the rule does not apply, the governor goes down as before.
+#[test]
+fn late_frames_keep_the_descent() {
+    let p = DeviceProfile::load("iphone-11").unwrap();
+    let mut gov = Governor::new(p.clone());
+    drive(&mut gov, 120.0, |_, n| 34.0 * n, |r| 45.0 + 7.0 * r);
+    assert_eq!(gov.undone_steps(), 0, "{:#?}", gov.decisions());
+    assert_eq!(gov.level(), gov.max_level(), "{:#?}", gov.decisions());
+}
+
+/// Frames on time and every rung lowers the GPU time by 15 %: the steps are kept until p95 is under the threshold.
+/// (A rung worth less than ~10 % can be taken for one that buys nothing: the medians of two windows differ by a few
+/// percent on their own. Harmless: frames were on time.)
+#[test]
+fn a_down_step_that_lowers_gpu_time_is_kept() {
+    let p = DeviceProfile::load("iphone-11").unwrap();
+    let mut gov = Governor::new(p.clone());
+    drive(&mut gov, 120.0, |level, n| 27.0 * 0.85f32.powi(level as i32) * n, |r| 31.5 + 4.0 * r);
+    assert_eq!(gov.undone_steps(), 0, "{:#?}", gov.decisions());
+    assert!(gov.level() >= 2 && gov.level() < gov.max_level(), "rung {}: {:#?}", gov.level(), gov.decisions());
+    assert!(gov.p95().unwrap() <= gov.thresholds(we_quality::Source::Gpu).0, "{:?}", gov.p95());
+}
