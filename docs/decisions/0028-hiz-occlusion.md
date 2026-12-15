@@ -89,6 +89,21 @@ No errors in 35 finished runs (one more `hiz=0` tour run did not finish: the pag
 - **Moving camera**: the tour cuts between poses; on a cut up to 866 K triangles went through the late pass in one
   frame (`triangles_late_max`), with no hitch (longest frame 38–41 ms against 58 ms without culling) and no error.
 
+**`hiz=auto` on the same phone** (rev `0336ade96a406992`, 2 runs each, interleaved with `hiz=0`):
+
+| pose | | `hiz=0` | `hiz=auto` | passes ran in |
+|---|---|---|---|---|
+| inside | GPU ms | 20.3 / 19.2 | 19.2 / 19.0 | 100 % of the sampled frames |
+| | frame ms | 23 / 23 | 22 / 22 | |
+| forest | GPU ms | 17.4 / 17.3 | 17.7 / 17.5 | 19–20 % |
+| | frame ms | 20 / 20 | 20 / 20 | |
+| overview | GPU ms | 18.6 / 18.1 | 18.6 / 18.4 | 21 % |
+| | frame ms | 21 / 21 | 21 / 21 | |
+
+`Auto` stays on inside the cabin and turns itself off in the open poses, where the frame time equals `hiz=0`
+(the first 96-frame window after scene-ready and the probes are the 19–21 %; in a longer run the probes alone are
+14 frames in 254).
+
 **Mac M1 8 GB (macOS 27.2.1), B2, profile `iphone-11`, 2 runs each, same engine rev.** GPU ms:
 
 | browser | pose | `hiz=0` | `hiz=1` | culled |
@@ -118,9 +133,7 @@ reload and store of the multisampled attachments is an inference from this table
 `forest`, `overview` (pinned poses).
 
 ## Left
-- **`Auto` itself is not measured on the phone.** The 350 K rule comes from the `hiz=0|1` table above; a run of
-  `hiz=auto` against `hiz=0` on the same poses (does it stay on inside, off in the forest, and what do the probes
-  every 240 frames cost) is still to do. The break-even is one phone and one scene.
+- The break-even of `Auto` is one phone and one scene; other devices may want another number.
 - **Picture with a moving camera** was not compared (the tour ran without errors; FLIP only on pinned poses).
 - **`gpu_pyramid_ms` is not usable**: it reports 6–9 ms on the phone and 16–21 ms on the Mac at max quality while
   the whole frame changes by 1–2 ms. The pass markers on Apple GPUs evidently include work of neighbouring
