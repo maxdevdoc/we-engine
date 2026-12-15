@@ -40,7 +40,8 @@ we errors WE-0501                 # [we_errors] hint for a code; fix the FIRST f
   `engine_rev` (stamp of the engine sources the wasm was compiled from),
   `governor {profile, level, decisions, vs_start, log[]}` (`log`: every decision with its knob changes on the page
   clock), `scene {source_triangles, triangles_drawn_p50, instances,
-  impostors_drawn, shadow_triangles_drawn, shadow_triangles_mean, shadow_cache {on, direct, rebuild, hit}, lights, draw_calls,
+  impostors_drawn, shadow_triangles_drawn, shadow_triangles_mean, shadow_cache {on, direct, rebuild, hit},
+  occlusion {mode, active_share, triangles_culled_p50, triangles_late_p50, ..}, lights, draw_calls,
   ...your SceneReport}`, `errors[] {code, message, hint}`, `stages[]`,
   `cpu_ms {p50,p95}` (main-thread time per frame), `cpu_phases_ms`, `cpu_render_split_ms` (render world by Bevy set),
   `gpu_passes_p95_ms`, `frame_pipeline {callback, submit_to_done, done_to_next_raf, overlap_share, trace}` (does frame
@@ -240,7 +241,7 @@ waits for the rebuild; iPhone profiles start with TAA, MSAA off) and fog `off` k
 `profile=<id>` · `gov=0` · `level=N` start rung · `knobs=res:0.75,lod:2,shadow:1024,casc:2,fog:medium,msaa:4,refl:medium,pshadow:2,psize:1024,sfilter:gauss|hw`
 (pin quality knobs, any subset; snapshots honour them) · `phys=hz:60,sub:6,it:3,def:4,freeze:40` · `texfmt=astc|bc7|etc2|rgba` ·
 `emu=828x1792` (canvas of a phone's physical pixels) · `scale=0.5` pin the internal resolution · `upscale=off|taa`
-(temporal upscaling; also `knobs=…,up:taa`) · `shadowcache=0` draw every shadow caster every frame (A/B) · `passes=1` · `frames=600` frames sampled after the scene is ready ·
+(temporal upscaling; also `knobs=…,up:taa`) · `shadowcache=0` draw every shadow caster every frame (A/B) · `hiz=0|1|auto` occlusion culling of clusters (default auto) · `passes=1` · `frames=600` frames sampled after the scene is ready ·
 `tour=0` (automated runs tour the poses by default, 5 s per leg) · `hud=1` stats overlay ·
 `pipelined=0` (web default 1: render world of frame n runs before the main world of n+1, docs/decisions/0021) ·
 `gpuevery=N` GPU timestamps every N-th frame (iPhone profiles 8: timed frames are not overlapped by iOS Safari) ·
