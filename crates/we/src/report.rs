@@ -231,7 +231,7 @@ pub(crate) fn bridge_lod(lod: Res<ClusterLodThreshold>, mut s: ResMut<ClusterSet
             s.shadow_cache_pad = v;
         }
         // `?hiz=0`: no occlusion culling of clusters (A/B of the depth pyramid, decision 0028)
-        // (`hiz=1` always on; default `auto`: views without MSAA, suspended while it culls under 5 % of the triangles)
+        // (`hiz=1` always on; default `auto`: views without MSAA, suspended while it culls under 350 K triangles a frame)
         match cfg.get("hiz").as_deref() {
             Some("0") => s.occlusion_culling = we_clusters_bevy::OcclusionCulling::Off,
             Some("1") => s.occlusion_culling = we_clusters_bevy::OcclusionCulling::On,
@@ -604,7 +604,7 @@ pub(crate) fn probe(
         // of the late selection + draw (0 without timestamp queries)
         "occlusion": {
             "mode": format!("{:?}", settings.occlusion_culling).to_lowercase(),
-            // share of the sampled frames that ran the occlusion passes (auto suspends them in open scenes)
+            // share of the sampled frames that ran the occlusion passes (auto suspends them while little is culled)
             "active_share": (occ_rows.iter().filter(|r| r[6] > 0).count() as f64 / occ_rows.len().max(1) as f64 * 100.0).round() / 100.0,
             "clusters_tested_p50": occ(0), "clusters_deferred_p50": occ(1), "clusters_late_p50": occ(2), "clusters_culled_p50": occ(3),
             "triangles_culled_p50": occ(4), "triangles_late_p50": occ(5), "triangles_late_max": occ_max(5),

@@ -250,17 +250,20 @@ pub enum OcclusionCulling {
     Off,
     On,
     /// On where it pays: only in views without MSAA (with it the extra render pass costs more than the culled
-    /// triangles save, ADR 0028), and when the culled triangles stay under [`OCCLUSION_MIN_SHARE`] of the frame's
-    /// cluster triangles (open scenes) the passes are skipped for [`OCCLUSION_SUSPEND_FRAMES`] frames, then probed
+    /// triangles save, ADR 0028), and while fewer than [`OCCLUSION_MIN_TRIANGLES`] triangles a frame are culled
+    /// (the passes cost more than that saves) they are skipped for [`OCCLUSION_SUSPEND_FRAMES`] frames, then probed
     /// again for a few frames. Every state draws the same picture.
     #[default]
     Auto,
 }
 
-/// `Auto`: culled / (drawn + culled) triangles below which occlusion culling is suspended.
-pub const OCCLUSION_MIN_SHARE: f32 = 0.05;
+/// `Auto`: culled triangles a frame (mean over the window) below which occlusion culling is suspended. Measured on
+/// iPhone 11 (ADR 0028): the pyramid and the late pass cost about 1.3 ms a frame whatever they cull, culling pays
+/// about 4 ms per million triangles, break-even near 350 K (27 K culled: +1.3 ms, 142 K: +0.85, 415 K: -0.3,
+/// 473 K: -1.2).
+pub const OCCLUSION_MIN_TRIANGLES: u64 = 350_000;
 /// `Auto`: frames a suspension lasts before the next probe, the probe's length, and the measuring window while on.
-pub const OCCLUSION_SUSPEND_FRAMES: u32 = 120;
+pub const OCCLUSION_SUSPEND_FRAMES: u32 = 240;
 pub const OCCLUSION_PROBE_FRAMES: u32 = 8;
 pub const OCCLUSION_WINDOW_FRAMES: u32 = 90;
 /// Frames ignored after (re)starting: the first pyramid, the deferred set converging, the readback lag.
@@ -275,7 +278,7 @@ struct OcclusionAuto {
     probing: bool,
     window: u32,
     culled: u64,
-    drawn: u64,
+    frames: u32,
     last_readback: u64,
 }
 
@@ -305,13 +308,13 @@ fn occlusion_auto(settings: Res<ClusterSettings>, stats: Res<ClusterStats>, mut 
         return;
     }
     st.culled += stats.occlusion_culled_triangles;
-    st.drawn += stats.triangles_drawn;
+    st.frames += 1;
     let len = if st.probing { OCCLUSION_PROBE_FRAMES } else { OCCLUSION_WINDOW_FRAMES };
     if st.window >= OCCLUSION_SETTLE_FRAMES + len {
-        let share = st.culled as f32 / (st.culled + st.drawn).max(1) as f32;
+        let per_frame = st.culled / st.frames.max(1) as u64;
         let last_readback = st.last_readback;
         *st = OcclusionAuto { last_readback, window: OCCLUSION_SETTLE_FRAMES, ..default() };
-        if share < OCCLUSION_MIN_SHARE {
+        if per_frame < OCCLUSION_MIN_TRIANGLES {
             OCCLUSION_SUSPENDED.store(true, Relaxed);
             st.suspended_for = OCCLUSION_SUSPEND_FRAMES;
         }

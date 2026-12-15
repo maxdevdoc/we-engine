@@ -2,6 +2,9 @@
 
 Date: 2026-12-15. Status: accepted (default `Auto`; see "Left"). Branch `wk13-hiz`.
 
+Short answer: exact and safe, but a small win. On iPhone 11 it saves about 1 ms a frame inside the cabin and costs
+1–2 ms in open views, so `Auto` keeps it off unless a lot is hidden.
+
 ## Question
 Inside the cabin of benchmark B2 most of the cluster triangles the frame draws are forest behind the walls: the
 selection (`select.wgsl`) culls by frustum and picks the LOD cut, nothing knows about occluders. How much does
@@ -44,8 +47,9 @@ for the decision.
 **`Auto` (the default) turns it on only where it was measured not to lose:**
 - only in views **without MSAA**. The late pass is one more render pass over the view's colour and depth; with 4x
   MSAA loading and storing them again cost more than the culled triangles saved (table below);
-- and it suspends itself for 120 frames, then probes for 8, while the culled share of the cluster triangles stays
-  under 5 % (open scenes).
+- and it suspends itself for 240 frames, then probes for 8, while fewer than 350 K triangles a frame are culled
+  (`OCCLUSION_MIN_TRIANGLES`, the iPhone 11 break-even below). The first version of the rule ("under 5 % of the
+  triangles") would have kept it on in the forest, where it loses 0.8 ms.
 
 `On` forces it in every eligible view (A/B, scenes that are mostly indoors at MSAA).
 
@@ -57,21 +61,33 @@ target and resolves it): one resolve per frame less than the first version of th
 Poses pinned (`pose=…&tour=0`), governor off (`gov=0`), 400 sampled frames, `hiz=0` and `hiz=1` runs interleaved.
 "GPU" = whole-frame `gpu_ms.p50`, "frame" = `frame_ms_p50`.
 
-**iPhone 11 (iOS Safari 27.2), B2, profile `iphone-11` (MSAA off, 555×1059), 3 runs each, engine rev
-`70d32fda495fc2a7`** (this branch before the two MSAA changes, which do not touch a view without MSAA):
+**iPhone 11 (iOS Safari 27.2), B2, profile `iphone-11` (MSAA off, 555×1059).** Series 1 and 2: engine rev
+`70d32fda495fc2a7` (this branch before the MSAA changes, which do not touch a view without MSAA); series 3: rev
+`0336ade96a406992` (with them; `hiz=1` forces culling in both). Each cell lists the runs of one series.
 
 | pose | | `hiz=0` | `hiz=1` | culled |
 |---|---|---|---|---|
-| inside | GPU ms | 19.9 / 19.9 / 19.7 | 18.7 / 18.6 / 18.6 | 473 K of 921 K triangles |
-| | frame ms | 23 / 23 / 23 | 22 / 22 / 22 | |
-| | `cam0.main` ms | 15.1 / 15.2 / 14.9 | 13.4 / 13.1 / 13.0 | |
+| inside | GPU ms | 19.9 / 19.9 / 19.7; 19.6 / 19.2 | 18.7 / 18.6 / 18.6; 18.8 / 18.6 | 473 K of 921 K triangles |
+| | frame ms | 23 in all 5 | 22 in all 5 | |
+| | `cam0.main` ms | 15.1 / 15.2 / 14.9; 14.9 / 14.6 | 13.4 / 13.1 / 13.0; 13.5 / 12.9 | |
 | porch | GPU ms | 19.0 / 18.9 / 18.9 | 18.4 / 18.6 / 18.7 | 415 K of 776 K |
 | | frame ms | 22 / 22 / 22 | 21 / 21 / 21 | |
-| | `cam0.main` ms | 13.9 / 13.8 / 13.8 | 12.8 / 13.1 / 12.9 | |
+| forest | GPU ms | 17.3 / 17.6; 17.4 / 17.6 | 18.2 / 18.4; 18.5 / 18.2 | 142 K of 554 K |
+| | frame ms | 20 in all 4 | 21 in all 4 | |
+| overview | GPU ms | 18.4 / 18.7; 18.1 / 18.1 | 19.9 / 19.8; 20.1 / 20.2 | 27 K of 634 K |
+| | frame ms | 21 in all 4 | 23 / 23; 23 / 24 | |
+| tour (camera moves, 900 frames) | GPU ms | 17.6 | 17.5 / 17.2 | 58–65 K in the median frame |
+| | frame ms p50 / max | 21 / 58 | 20 / 38, 20 / 41 | |
 
-No errors in 12 runs. Half of the triangles gone is −1.2 ms GPU inside and −0.3 ms on the porch (−1 ms a frame in
-both): the main pass of this phone is not bound by the triangles behind the walls. The number that started this
-work ("without trees the main pass is 9.8 ms, not 16–18") removed the visible trees too and does not carry over.
+No errors in 35 finished runs (one more `hiz=0` tour run did not finish: the page went to the background).
+- **It costs 1.3–2 ms a frame whatever it culls** (overview: 27 K triangles culled, +1.3 and +2.0 ms GPU) and pays
+  roughly 4 ms per million triangles culled: −0.7 to −1.2 ms inside the cabin (half of the triangles gone), −0.3 on
+  the porch, +0.8 in the forest (a quarter gone). Break-even is near 350 K culled triangles a frame; the best case
+  measured is −1 ms a frame. The main pass of this phone is not bound by the triangles behind the walls: the number
+  that started this work ("without trees the main pass is 9.8 ms, not 16–18") removed the visible trees too and
+  does not carry over.
+- **Moving camera**: the tour cuts between poses; on a cut up to 866 K triangles went through the late pass in one
+  frame (`triangles_late_max`), with no hitch (longest frame 38–41 ms against 58 ms without culling) and no error.
 
 **Mac M1 8 GB (macOS 27.2.1), B2, profile `iphone-11`, 2 runs each, same engine rev.** GPU ms:
 
@@ -102,14 +118,14 @@ reload and store of the multisampled attachments is an inference from this table
 `forest`, `overview` (pinned poses).
 
 ## Left
-- **A moving camera on a device**: only pinned poses were measured and compared. The design draws every cluster
-  this frame's depth does not hide, so turning cannot drop one, but the size of the late pass during a fast turn
-  (`triangles_late_max`) and its cost on the phone are not measured.
-- **Open poses on the phone** (`forest`, `overview`): not measured; `Auto`'s 5 % rule is tuned on nothing but the
-  Mac numbers above.
-- **`gpu_pyramid_ms` is not usable**: it reports 6–8 ms on the phone and 16–21 ms on the Mac at max quality while
-  the whole frame got faster or slower by 1–2 ms. The pass markers on Apple GPUs evidently include work of
-  neighbouring passes; decide by A/B of the whole `gpu_ms` (as llms.txt says for every pass marker).
-- `Auto` decides by the culled share, not by measured time. A rule on measured GPU time would need the whole-frame
+- **`Auto` itself is not measured on the phone.** The 350 K rule comes from the `hiz=0|1` table above; a run of
+  `hiz=auto` against `hiz=0` on the same poses (does it stay on inside, off in the forest, and what do the probes
+  every 240 frames cost) is still to do. The break-even is one phone and one scene.
+- **Picture with a moving camera** was not compared (the tour ran without errors; FLIP only on pinned poses).
+- **`gpu_pyramid_ms` is not usable**: it reports 6–9 ms on the phone and 16–21 ms on the Mac at max quality while
+  the whole frame changes by 1–2 ms. The pass markers on Apple GPUs evidently include work of neighbouring
+  passes; decide by A/B of the whole `gpu_ms` (as llms.txt says for every pass marker).
+- `Auto` decides by culled triangles, not by measured time. A rule on measured GPU time would need the whole-frame
   timer, which lives in the facade, not in `we-clusters-bevy`.
-- With MSAA the late pass could be avoided only by drawing the late clusters inside Bevy's opaque pass; not tried.
+- The fixed cost (1.3–2 ms on the phone, +6.6 ms with 4x MSAA on the Mac) is the extra render pass. Drawing the
+  late clusters inside Bevy's opaque pass, or building the pyramid only every other frame, might cut it; not tried.
