@@ -249,9 +249,10 @@ pub struct ClusterSettings {
 pub enum OcclusionCulling {
     Off,
     On,
-    /// On while it pays: when the culled triangles stay under [`OCCLUSION_MIN_SHARE`] of the frame's cluster
-    /// triangles (open scenes) the passes are skipped for [`OCCLUSION_SUSPEND_FRAMES`] frames, then probed again
-    /// for a few frames. Every state draws the same picture.
+    /// On where it pays: only in views without MSAA (with it the extra render pass costs more than the culled
+    /// triangles save, ADR 0028), and when the culled triangles stay under [`OCCLUSION_MIN_SHARE`] of the frame's
+    /// cluster triangles (open scenes) the passes are skipped for [`OCCLUSION_SUSPEND_FRAMES`] frames, then probed
+    /// again for a few frames. Every state draws the same picture.
     #[default]
     Auto,
 }

@@ -1467,7 +1467,13 @@ fn prepare_clusters(
         let readable = TextureUsages::from_bits_retain(camera_3d.depth_texture_usages.0).contains(TextureUsages::TEXTURE_BINDING);
         let mut hiz_u = HizUniform::default();
         vg.hiz_on = false;
-        let occlusion = settings.occlusion_culling != crate::OcclusionCulling::Off && !crate::OCCLUSION_SUSPENDED.load(Ordering::Relaxed);
+        // `Auto` leaves multisampled views alone: the late pass loads and stores the multisampled colour and depth
+        // once more, which cost more than the culled triangles saved (ADR 0028: +6.6 ms a frame at 4x, 0 at 1x).
+        let occlusion = match settings.occlusion_culling {
+            crate::OcclusionCulling::Off => false,
+            crate::OcclusionCulling::On => true,
+            crate::OcclusionCulling::Auto => samples == 1 && !crate::OCCLUSION_SUSPENDED.load(Ordering::Relaxed),
+        };
         if occlusion && settings.indexed && !invert && perspective && readable {
             let (origin, size) = Viewport::from_viewport_and_override(camera.viewport.as_ref(), resolution_override)
                 .map_or((UVec2::ZERO, UVec2::new(view.viewport.z, view.viewport.w)), |v| (v.physical_position, v.physical_size));
@@ -2690,8 +2696,15 @@ fn cluster_draw_pass(
     }
     let timed = st.timing.as_ref().filter(|_| st.timing_view == Some(view.entity()));
     let (camera, target, depth, resolution_override) = view.into_inner();
+    // occlusion culling: `cluster_late_pass` will run for this view (the same conditions as there)
+    let late = vg.hiz_on && vg.hiz.is_some() && p.hiz.is_some() && depth.attachment.depth_stencil_views().depth_only_view().is_some();
     {
-        let color_attachments = [Some(target.get_color_attachment())];
+        let mut color = target.get_color_attachment();
+        if late {
+            // MSAA: the late pass draws into the same target and resolves it, a resolve here would be thrown away
+            color.resolve_target = None;
+        }
+        let color_attachments = [Some(color)];
         let mut pass = ctx.begin_tracked_render_pass(RenderPassDescriptor {
             label: Some("we_clusters_draw"),
             color_attachments: &color_attachments,
@@ -2709,7 +2722,7 @@ fn cluster_draw_pass(
         }
         encode_draws(&mut pass, p, vg, false, 0, false);
     }
-    if vg.hiz_on {
+    if late {
         return; // the late pass finishes the counters
     }
     copy_stats(&mut ctx, &st, vg);

@@ -231,7 +231,7 @@ pub(crate) fn bridge_lod(lod: Res<ClusterLodThreshold>, mut s: ResMut<ClusterSet
             s.shadow_cache_pad = v;
         }
         // `?hiz=0`: no occlusion culling of clusters (A/B of the depth pyramid, decision 0028)
-        // (`hiz=1` always on; default `auto`: suspended while it culls under 5 % of the triangles)
+        // (`hiz=1` always on; default `auto`: views without MSAA, suspended while it culls under 5 % of the triangles)
         match cfg.get("hiz").as_deref() {
             Some("0") => s.occlusion_culling = we_clusters_bevy::OcclusionCulling::Off,
             Some("1") => s.occlusion_culling = we_clusters_bevy::OcclusionCulling::On,

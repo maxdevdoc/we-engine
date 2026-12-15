@@ -192,6 +192,12 @@ fn numbers(cfg: Res<RunConfig>, mut report: ResMut<SceneReport>, mut gravity: Re
 ## 5. Performance model (what costs what)
 - Cluster meshes: cost ≈ triangles *drawn* (`scene.triangles_drawn_p50`), not source triangles. The governor
   raises the LOD threshold (px) under load. Many instances of a few assets are cheap; many distinct assets add batches.
+- Occlusion: cluster meshes hidden behind what the frame has already drawn (forest behind the cabin walls) are
+  culled on the GPU with a depth pyramid, exactly (nothing visible is dropped; ADR 0028). `scene.occlusion`
+  says how much (`triangles_culled_p50`); `?hiz=0` for A/B. Measured gain is small: B2 inside the cabin on iPhone 11
+  −1.2 ms GPU for half of the triangles. Default `auto`: views without MSAA only (with 4x MSAA it cost +6.6 ms a
+  frame on a Mac M1), suspended while under 5 % of the triangles are culled. Bevy meshes are not culled by it, but
+  they are occluders.
 - Shadows: each shadowed light renders the scene again (`scene.shadow_views`) — but cluster meshes that do not move
   are cached: the moon cascades are padded and stay put while the camera moves inside them, each shadow map keeps
   its static casters in a cache texture and only moving instances (and Bevy meshes) are drawn every frame
