@@ -22,12 +22,13 @@ pub mod wgsl;
 
 use core::sync::atomic::{AtomicBool, AtomicUsize, Ordering::Relaxed};
 
-pub use wgsl::{check_wgsl_webkit, fix_wgsl_webkit, Fixed, Issue, WE_0002};
+pub use wgsl::{canonical_order, check_wgsl_webkit, fix_wgsl_webkit, Fixed, Issue, WE_0002};
 
 static HOOK_INSTALLED: AtomicBool = AtomicBool::new(false);
 static SHADERS_SEEN: AtomicUsize = AtomicUsize::new(0);
 static SHADERS_FIXED: AtomicUsize = AtomicUsize::new(0);
 static LETS_INLINED: AtomicUsize = AtomicUsize::new(0);
+static SHADERS_REORDERED: AtomicUsize = AtomicUsize::new(0);
 static UNFIXED_ISSUES: AtomicUsize = AtomicUsize::new(0);
 
 /// Counters of the WGSL compat pass since start.
@@ -41,6 +42,8 @@ pub struct CompatStats {
     pub shaders_fixed: usize,
     /// Total `let` statements inlined.
     pub lets_inlined: usize,
+    /// Shader modules whose declarations were put in the canonical order ([`canonical_order`]).
+    pub shaders_reordered: usize,
     /// WE-0002 issues left in the code after the pass (not auto-fixable).
     pub unfixed_issues: usize,
 }
@@ -52,12 +55,13 @@ pub fn stats() -> CompatStats {
         shaders_seen: SHADERS_SEEN.load(Relaxed),
         shaders_fixed: SHADERS_FIXED.load(Relaxed),
         lets_inlined: LETS_INLINED.load(Relaxed),
+        shaders_reordered: SHADERS_REORDERED.load(Relaxed),
         unfixed_issues: UNFIXED_ISSUES.load(Relaxed),
     }
 }
 
-/// Runs the WebKit pass on one shader, updates [`stats`], logs what it could not fix.
-/// Returns the rewritten code, or `None` if the input is already compatible.
+/// Runs the WebKit pass on one shader and puts its declarations in the canonical order, updates [`stats`], logs
+/// what it could not fix. Returns the rewritten code, or `None` if the input needs no change.
 pub fn process_wgsl(code: &str) -> Option<String> {
     SHADERS_SEEN.fetch_add(1, Relaxed);
     let fixed = fix_wgsl_webkit(code);
@@ -69,11 +73,17 @@ pub fn process_wgsl(code: &str) -> Option<String> {
             tracing::warn!("we-compat: {issue}");
         }
     }
-    let fixed = fixed?;
-    SHADERS_FIXED.fetch_add(1, Relaxed);
-    LETS_INLINED.fetch_add(fixed.lets_inlined, Relaxed);
-    tracing::debug!("we-compat: WE-0002 inlined {} handle lets", fixed.lets_inlined);
-    Some(fixed.code)
+    // the same text on every load, so the browser's shader cache hits (ADR 0027)
+    let ordered = canonical_order(after);
+    if ordered.is_some() {
+        SHADERS_REORDERED.fetch_add(1, Relaxed);
+    }
+    if let Some(fixed) = &fixed {
+        SHADERS_FIXED.fetch_add(1, Relaxed);
+        LETS_INLINED.fetch_add(fixed.lets_inlined, Relaxed);
+        tracing::debug!("we-compat: WE-0002 inlined {} handle lets", fixed.lets_inlined);
+    }
+    ordered.or(fixed.map(|f| f.code))
 }
 
 /// Installs the WGSL pass in front of `GPUDevice.prototype.createShaderModule`.

@@ -209,6 +209,14 @@ fn process_wgsl_counts() {
     assert_eq!(after.shaders_seen - before.shaders_seen, 2);
     assert_eq!(after.shaders_fixed - before.shaders_fixed, 1);
     assert_eq!(after.lets_inlined - before.lets_inlined, 1);
+    // (the only test that reads the counters: they are process-wide)
+    // declarations are put in the canonical order after the WebKit fix, and that is counted
+    let out = we_compat::process_wgsl(&order_module(&[4, 3, 0, 1, 2, 5, 6])).expect("reordered");
+    assert_eq!(Some(out.clone()), we_compat::process_wgsl(&order_module(&[3, 0, 4, 1, 2, 5, 6])));
+    assert!(we_compat::process_wgsl(&out).is_none());
+    let last = we_compat::stats();
+    assert_eq!(last.shaders_reordered - after.shaders_reordered, 2);
+    assert_eq!(last.shaders_fixed, after.shaders_fixed);
 }
 
 /// Every rewritten sample must still be valid WGSL for naga (the validator wgpu uses natively).
@@ -265,4 +273,83 @@ fn real_bevy_pbr_fragment() {
     assert!(check_wgsl_webkit(&out).is_empty());
     naga_validate(src);
     naga_validate(&out);
+}
+
+// ---------------------------------------------------------------- canonical declaration order (ADR 0027)
+
+const ORDER_DECLS: [&str; 7] = [
+    "struct Light {\n    color: vec4<f32>,\n    range: f32\n}",
+    "struct Lights {\n    data: array<Light, 4>\n}",
+    "@group(0) @binding(0) \nvar<uniform> lights: Lights;",
+    "@group(0) @binding(1) \nvar shadow_map: texture_depth_2d;",
+    "const SCALE: f32 = 2f;",
+    "fn shade(i: u32) -> vec4<f32> {\n    return (lights.data[i].color * SCALE);\n}",
+    "@fragment \nfn fs(@builtin(position) p: vec4<f32>) -> @location(0) vec4<f32> {\n    let d = textureLoad(shadow_map, vec2<i32>(p.xy), 0);\n    return (shade(0u) * d);\n}",
+];
+
+fn order_module(order: &[usize]) -> String {
+    order.iter().map(|&i| ORDER_DECLS[i]).collect::<Vec<_>>().join("\n\n") + "\n"
+}
+
+/// The same declarations in the orders a composer may emit them (each valid: declared before use) give one text,
+/// still valid WGSL with everything declared before its use, and the pass leaves its own output alone.
+#[test]
+fn canonical_order_is_the_same_for_every_shuffle() {
+    let shuffles: [&[usize]; 4] = [&[0, 1, 2, 3, 4, 5, 6], &[4, 3, 0, 1, 2, 5, 6], &[3, 0, 4, 1, 2, 5, 6], &[0, 4, 1, 3, 2, 5, 6]];
+    let outs: Vec<String> = shuffles
+        .iter()
+        .map(|o| {
+            let src = order_module(o);
+            naga_validate(&src);
+            we_compat::canonical_order(&src).unwrap_or(src)
+        })
+        .collect();
+    assert!(outs.iter().all(|o| o == &outs[0]), "{outs:#?}");
+    naga_validate(&outs[0]);
+    assert!(we_compat::canonical_order(&outs[0]).is_none(), "not idempotent");
+    let at = |needle: &str| outs[0].find(needle).unwrap_or_else(|| panic!("{needle} missing"));
+    assert!(at("struct Light {") < at("struct Lights {") && at("struct Lights {") < at("var<uniform> lights"));
+    assert!(at("const SCALE") < at("fn shade") && at("var<uniform> lights") < at("fn shade") && at("fn shade") < at("fn fs"));
+    for d in ORDER_DECLS {
+        assert_eq!(outs[0].matches(d).count(), 1, "{d}");
+    }
+}
+
+#[test]
+fn canonical_order_keeps_directives_first_and_hand_written_sources() {
+    let a = "enable f16;\n\nfn b() -> f32 {\n    return a();\n}\n\nfn a() -> f32 {\n    return 1f;\n}\n";
+    let out = we_compat::canonical_order(a).expect("reordered");
+    assert!(out.starts_with("enable f16;\n\nfn a()"), "{out}");
+    // comments between declarations: a hand-written file, its text is the same on every load
+    assert!(we_compat::canonical_order("// lights\nfn b() -> f32 { return a(); }\nfn a() -> f32 { return 1f; }\n").is_none());
+    // comments inside a declaration are part of it
+    let c = "fn b() -> f32 {\n    // calls a\n    return a();\n}\n\nfn a() -> f32 {\n    return 1f;\n}\n";
+    assert!(we_compat::canonical_order(c).expect("reordered").contains("// calls a"));
+    // not understood, or nothing to order: left alone
+    for src in ["fn f() {", "fn f() {}", "something new;\nfn f() {}\n", "fn a(b: f32) -> f32 { return b; }\nfn b() -> f32 { return a(1f); }\n"] {
+        assert!(we_compat::canonical_order(src).is_none(), "{src}");
+    }
+}
+
+/// Real shaders: `WE_COMPAT_DUMPS=<dir>` with pairs `<name>_a.wgsl` / `<name>_b.wgsl`, the same module dumped
+/// from two page loads. Each pair must come out as one text that naga accepts.
+#[test]
+#[ignore = "needs shader dumps from two page loads (WE_COMPAT_DUMPS)"]
+fn canonical_order_of_dumped_shaders() {
+    let dir = std::env::var("WE_COMPAT_DUMPS").expect("WE_COMPAT_DUMPS");
+    let mut pairs = 0;
+    for e in std::fs::read_dir(&dir).unwrap().flatten() {
+        let a = e.path();
+        let Some(stem) = a.file_name().and_then(|n| n.to_str()).and_then(|n| n.strip_suffix("_a.wgsl")) else { continue };
+        let (sa, sb) = (std::fs::read_to_string(&a).unwrap(), std::fs::read_to_string(a.with_file_name(format!("{stem}_b.wgsl"))).unwrap());
+        assert_ne!(sa, sb, "{stem}: the dumps do not differ");
+        let fix = |s: &str| we_compat::process_wgsl(s).unwrap_or_else(|| s.to_string());
+        let (oa, ob) = (fix(&sa), fix(&sb));
+        assert_eq!(oa, ob, "{stem}: still two texts");
+        assert_eq!(oa.len(), ob.len());
+        naga_validate(&oa);
+        assert!(we_compat::process_wgsl(&oa).is_none(), "{stem}: not idempotent");
+        pairs += 1;
+    }
+    assert!(pairs > 0, "no <name>_a.wgsl / <name>_b.wgsl pairs in {dir}");
 }

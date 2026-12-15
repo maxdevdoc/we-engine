@@ -773,7 +773,7 @@ pub(crate) fn probe(
         "poses": cat.names(),
         "query": cfg.query,
         "scene": scene,
-        "wgsl_compat": { "hook": c.hook_installed, "shaders_seen": c.shaders_seen, "shaders_fixed": c.shaders_fixed,
+        "wgsl_compat": { "hook": c.hook_installed, "shaders_seen": c.shaders_seen, "shaders_fixed": c.shaders_fixed, "shaders_reordered": c.shaders_reordered,
                          "lets_inlined": c.lets_inlined, "unfixed": c.unfixed_issues },
     });
     for (k, v) in fields.as_object().unwrap() {

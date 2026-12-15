@@ -53,14 +53,32 @@ let cpuLast = 0;
 // Several rAF callbacks run per frame (the engine's, the texture reaper's tick): they share the frame's timestamp, so
 // counters and CPU time are summed per timestamp and published when the next frame's first callback starts.
 const FC = { draws: 0, passes: 0, dispatches: 0, pipes: 0, pipeMs: 0, last: [0, 0, 0, 0, 0] };
+// `h` of a shader module = FNV-1a of the WGSL the browser got (after the compat pass); `wgsl_hash` in the trace = the
+// same over all modules' hashes, sorted. Equal between two loads of one build = every shader had the same text, so
+// the browser's shader cache can serve it (it did not before ADR 0027: Bevy's composed shaders came out shuffled).
+function fnv(str) { let h = 2166136261; for (let i = 0; i < str.length; i++) { h ^= str.charCodeAt(i); h = Math.imul(h, 16777619); } return (h >>> 0).toString(16).padStart(8, '0'); }
 const PT = []; const SM = new WeakMap(); const SMN = []; const LZ = { declared: 0, built: 0, unbuilt: new Map() };
+// Fresh shader modules (ADR 0027; WebKit only; `?freshmods=0` turns it off). In WebKit a GPUShaderModule that has
+// already built a pipeline generates different Metal source for its next one, even for the same entry points with
+// only another cull mode or depth state: Metal's shader cache misses and the whole shader is compiled again (1.1 s
+// per extra `we_clusters_draw` variant on iPhone 11 with a cold cache). A new module from the same WGSL generates
+// the first pipeline's source again, which is a cache hit (5 ms). So each module builds one pipeline and every
+// later pipeline gets its own copy (SRC keeps the descriptors for that; FR counts the copies).
+const FRESH = Q.get('freshmods') !== '0' && /AppleWebKit/.test(navigator.userAgent) && !/Chrom(e|ium)\//.test(navigator.userAgent);
+const SRC = new WeakMap(); const USED = new WeakSet(); const FR = { copies: 0 };
+function freshen(dev, d) { const copies = new Map(), first = []; let out = d;
+  for (const st of ['vertex', 'fragment', 'compute']) { const x = d[st], src = x && SRC.get(x.module); if (!src) continue;
+    if (!USED.has(x.module)) { first.push(x.module); continue; }
+    let m = copies.get(x.module); if (!m) { m = GPUDevice.prototype.createShaderModule.call(dev, src); SM.set(m, SM.get(x.module)); FR.copies++; copies.set(x.module, m); }
+    if (out === d) out = Object.assign({}, d); out[st] = Object.assign({}, x, { module: m }); }
+  for (const m of first) USED.add(m); return out; }
 // per pipeline: `gpu_ms` = time the GPU process spent on it alone (from the later of its call and the previous
 // pipeline's completion to its own completion); `shaders` = the distinct WGSL modules with their sizes.
 function pipeTrace() { let prev = 0; const r1 = x => Math.round(x * 10) / 10;
   const list = PT.map(e => { const from = Math.max(prev, e.t); const g = e.done ? Math.max(0, e.done - from) : null; if (e.done) prev = Math.max(prev, e.done);
     return { k: e.k, label: e.label, t: Math.round(e.t), raf: e.raf, sync_ms: r1(e.sync), gpu_ms: g === null ? null : r1(g), probe_ms: e.probe === null ? null : r1(e.probe), done_t: e.done ? Math.round(e.done) : null, sh: e.sh, wgsl: e.len, depth_only: e.depth_only, samples: e.samples }; });
-  return { n: list.length, declared: LZ.declared, never_built: Object.fromEntries(LZ.unbuilt), sync_ms: r1(PT.reduce((s, e) => s + e.sync, 0)), gpu_ms: r1(list.reduce((s, e) => s + (e.gpu_ms || 0), 0)),
-    modules: SMN.length, wgsl_bytes: SMN.reduce((s, m) => s + m.len, 0), shader_modules: SMN.slice(0, 200), list }; }
+  return { n: list.length, declared: LZ.declared, module_copies: FR.copies, never_built: Object.fromEntries(LZ.unbuilt), sync_ms: r1(PT.reduce((s, e) => s + e.sync, 0)), gpu_ms: r1(list.reduce((s, e) => s + (e.gpu_ms || 0), 0)),
+    modules: SMN.length, wgsl_bytes: SMN.reduce((s, m) => s + m.len, 0), wgsl_hash: fnv(SMN.map(m => m.h).sort().join('')), shader_modules: SMN.slice(0, 200), list }; }
 let frameTs = -1, cpuAcc = 0;
 // Frame pipeline (`frame_pipeline` in the report): per frame the rAF timestamp, callback start/end, the last
 // queue.submit and when that submit's GPU work completed (onSubmittedWorkDone). Tells whether the browser
@@ -122,7 +140,7 @@ if (window.GPURenderPassEncoder) {
   const LAZY = Q.get('lazypipes') !== '0', PROBE = Q.get('pipeprobe') === '1';
   const fence = dev => { const t0 = T(); try { const b = dev.createBuffer({ size: 4, usage: 4, mappedAtCreation: true }); b.getMappedRange(); b.unmap(); b.destroy(); } catch (x) {} return T() - t0; };
   for (const k of ['createRenderPipeline', 'createComputePipeline']) { const o = GPUDevice.prototype[k]; if (!o) continue;
-    const build = (dev, d) => { const t0 = T(); try { return o.call(dev, d); } finally { const ms = T() - t0; FC.pipes++; FC.pipeMs += ms;
+    const build = (dev, d0) => { const d = FRESH ? freshen(dev, d0) : d0; const t0 = T(); try { return o.call(dev, d); } finally { const ms = T() - t0; FC.pipes++; FC.pipeMs += ms;
       if (PT.length < 400) { const sm = m => (m && m.module && SM.get(m.module)) || null; const v = sm(d.vertex), f = sm(d.fragment), c = sm(d.compute);
         const e = { k: k === 'createRenderPipeline' ? 'r' : 'c', label: String(d.label || '').slice(0, 80), t: t0, sync: ms, done: 0, raf: rafN, probe: null,
           sh: [v, f, c].filter(Boolean).map(x => x.id), len: [v, f, c].filter(Boolean).reduce((s, x) => s + x.len, 0),
@@ -187,8 +205,12 @@ if (window.GPUAdapter) {
       required_limits: Object.fromEntries(Object.entries(lim).filter(([, v]) => v !== undefined)) });
     dev.addEventListener('uncapturederror', e => { if (gpuErrs++ < 12) stage('gpu-error', { error: e.error.message.slice(0, 1500) }); });
     let shN = 0;
-    dev.createShaderModule = desc => { const ts = T(); const m = GPUDevice.prototype.createShaderModule.call(dev, desc); const id = shN++;
-      const rec = { id, label: String(desc.label || '').slice(0, 80), len: (desc.code || '').length, t: Math.round(ts), sync_ms: Math.round((T() - ts) * 10) / 10, info_ms: null }; SM.set(m, rec); SMN.push(rec);
+    // `?shadersalt=N` (measurement only): a no-op statement with the number N at the top of every entry point, so no
+    // shader matches what the browser's on-disk shader cache holds: a cold-cache load on demand (ADR 0027).
+    const salt = Q.get('shadersalt'); let saltN = 0;
+    const salted = desc => (!salt || !desc.code) ? desc : Object.assign({}, desc, { code: desc.code.replace(/@(?:fragment|vertex|compute)\b[^{]*?\bfn\b[^{]*\{/g, h => h + ' var we_salt_' + (saltN++) + ': f32 = ' + (+salt) + '.25; we_salt_' + (saltN - 1) + ' += 1.0; ') });
+    dev.createShaderModule = desc0 => { const desc = salted(desc0); const ts = T(); const m = GPUDevice.prototype.createShaderModule.call(dev, desc); const id = shN++; if (FRESH) SRC.set(m, desc);
+      const rec = { id, h: fnv(desc.code || ''), label: String(desc.label || '').slice(0, 80), len: (desc.code || '').length, t: Math.round(ts), sync_ms: Math.round((T() - ts) * 10) / 10, info_ms: null }; SM.set(m, rec); SMN.push(rec);
       m.getCompilationInfo().then(() => { rec.info_ms = Math.round(T() - ts); }, () => {});
       m.getCompilationInfo().then(ci => { const errs = ci.messages.filter(x => x.type === 'error'); if (errs.length && gpuErrs++ < 12) {
         const lines = (desc.code || '').split('\n'); const ln = errs[0].lineNum || 0;

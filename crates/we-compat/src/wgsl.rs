@@ -163,6 +163,154 @@ fn lex(src: &str) -> Vec<Tok> {
     toks
 }
 
+// ---------------------------------------------------------------- declaration order
+
+/// The module-scope declarations of `src` in a canonical order; `None` if `src` already has it or is left alone.
+///
+/// Bevy composes a shader from its imports in an order that differs from one page load to the next (hash-map
+/// iteration with a random seed): the same lines, shuffled. Browsers cache compiled shaders by their text, so on
+/// iPhone 11 the 75 KB PBR shaders were compiled again (1.3-1.5 s each) in about every second load that should
+/// have been served from the cache (ADR 0027). The order here depends only on the declarations themselves: a
+/// declaration comes after everything it mentions, and among those that may come next the one whose text sorts
+/// first is taken. WGSL gives module-scope order no meaning, so the shader is the same.
+///
+/// Left alone: a source with comments between its declarations (hand-written: its text does not vary), and
+/// anything this splitter does not understand.
+pub fn canonical_order(src: &str) -> Option<String> {
+    let toks = lex(src);
+    let text = |t: &Tok| &src[t.start..t.end];
+    // split into declarations: each ends at a `;` or a closing `}` at depth 0
+    let mut items: Vec<(usize, usize)> = Vec::new(); // token ranges [first, last]
+    let (mut depth, mut first) = (0i32, 0usize);
+    for (i, t) in toks.iter().enumerate() {
+        match t.kind {
+            Kind::Punct(b'{') | Kind::Punct(b'(') | Kind::Punct(b'[') => depth += 1,
+            Kind::Punct(b'}') | Kind::Punct(b')') | Kind::Punct(b']') => depth -= 1,
+            _ => {}
+        }
+        if depth < 0 {
+            return None;
+        }
+        let closes = match t.kind {
+            Kind::Punct(b';') => depth == 0,
+            // `struct S { .. };` keeps its optional semicolon
+            Kind::Punct(b'}') => depth == 0 && toks.get(i + 1).is_none_or(|n| n.kind != Kind::Punct(b';')),
+            _ => false,
+        };
+        if closes {
+            items.push((first, i));
+            first = i + 1;
+        }
+    }
+    if depth != 0 || first != toks.len() || items.len() < 2 {
+        return None;
+    }
+    // only whitespace between declarations (no comments: see above)
+    let mut at = 0;
+    for &(a, b) in &items {
+        if !src[at..toks[a].start].trim().is_empty() {
+            return None;
+        }
+        at = toks[b].end;
+    }
+    if !src[at..].trim().is_empty() {
+        return None;
+    }
+    // what each declares
+    let mut directives: Vec<usize> = Vec::new();
+    let mut names: Vec<Option<&str>> = Vec::with_capacity(items.len());
+    for (n, &(a, b)) in items.iter().enumerate() {
+        let mut i = a;
+        // attributes: `@name` or `@name(..)`
+        while i <= b && toks[i].kind == Kind::Punct(b'@') {
+            i += 2;
+            if i <= b && toks[i].kind == Kind::Punct(b'(') {
+                let mut d = 0;
+                while i <= b {
+                    match toks[i].kind {
+                        Kind::Punct(b'(') => d += 1,
+                        Kind::Punct(b')') => d -= 1,
+                        _ => {}
+                    }
+                    i += 1;
+                    if d == 0 {
+                        break;
+                    }
+                }
+            }
+        }
+        if i > b || toks[i].kind != Kind::Ident {
+            return None;
+        }
+        let ident_at = |j: usize| (j <= b && toks[j].kind == Kind::Ident).then(|| text(&toks[j]));
+        let name = match text(&toks[i]) {
+            "enable" | "requires" | "diagnostic" if i == a => {
+                directives.push(n);
+                None
+            }
+            "const_assert" => None,
+            "struct" | "fn" | "alias" | "const" | "override" => Some(ident_at(i + 1)?),
+            "var" => {
+                let mut j = i + 1;
+                if j <= b && toks[j].kind == Kind::Punct(b'<') {
+                    while j <= b && toks[j].kind != Kind::Punct(b'>') {
+                        j += 1;
+                    }
+                    j += 1;
+                }
+                Some(ident_at(j)?)
+            }
+            _ => return None,
+        };
+        names.push(name);
+    }
+    let by_name: HashMap<&str, usize> = names.iter().enumerate().filter_map(|(n, x)| x.map(|x| (x, n))).collect();
+    if by_name.len() != names.iter().flatten().count() {
+        return None; // a name declared twice: not valid WGSL, not ours to sort
+    }
+    // a declaration waits for every other declaration whose name it mentions
+    let mut waits = vec![0usize; items.len()];
+    let mut unblocks: Vec<Vec<usize>> = vec![Vec::new(); items.len()];
+    for (n, &(a, b)) in items.iter().enumerate() {
+        let mut seen: Vec<usize> = toks[a..=b]
+            .iter()
+            .filter(|t| t.kind == Kind::Ident)
+            .filter_map(|t| by_name.get(text(t)).copied())
+            .filter(|&m| m != n)
+            .collect();
+        seen.sort_unstable();
+        seen.dedup();
+        waits[n] = seen.len();
+        for m in seen {
+            unblocks[m].push(n);
+        }
+    }
+    let body = |n: usize| &src[toks[items[n].0].start..toks[items[n].1].end];
+    let is_directive = |n: usize| directives.contains(&n);
+    let mut ready: std::collections::BTreeSet<(&str, usize)> =
+        (0..items.len()).filter(|&n| waits[n] == 0 && !is_directive(n)).map(|n| (body(n), n)).collect();
+    let mut order: Vec<usize> = directives.clone();
+    while let Some(next) = ready.pop_first() {
+        order.push(next.1);
+        for &m in &unblocks[next.1] {
+            waits[m] -= 1;
+            if waits[m] == 0 && !is_directive(m) {
+                ready.insert((body(m), m));
+            }
+        }
+    }
+    if order.len() != items.len() {
+        return None; // names that mention each other (a local named like a global): leave the source as it is
+    }
+    let mut out = String::with_capacity(src.len() + items.len());
+    for n in order {
+        out.push_str(body(n));
+        out.push_str("\n\n");
+    }
+    out.pop();
+    (out != src).then_some(out)
+}
+
 // ---------------------------------------------------------------- analysis
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

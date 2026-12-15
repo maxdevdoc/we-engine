@@ -288,7 +288,7 @@ impl Plugin for WeRuntimePlugin {
             .configure_sets(Update, WeSet::Player.after(we_quality::plugin::QualitySystems::Apply))
             .add_systems(
                 Update,
-                (world::build_heightfield, report::track_ready, walker::spawn_walker_parts, walker::read_input, snapshot::drive_pose, walker::walk)
+                (world::build_heightfield, report::track_ready, walker::spawn_walker_parts, walker::start_walker_camera, walker::read_input, snapshot::drive_pose, walker::walk)
                     .chain()
                     .in_set(WeSet::Player),
             )
