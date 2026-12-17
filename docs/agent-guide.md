@@ -96,6 +96,12 @@ measure one view, `--query 'gov=0'` to see the cost without the governor, `--que
   chrome and glass reflect only the sky. Wait for `scene.probes.converged` before judging the look (snapshots
   wait for it). Moving props get `we::advanced::ProbeIgnore` (else every move re-traces the room).
   The facade spike with numbers: `spikes/reflect` (docs/decisions/0011-reflections.md).
+- **Weather and fire**: `commands.insert_resource(Weather::rain(0.7))` (or `Weather::snow(i)`, `Weather::fog(i)`,
+  `Weather::clear()`; `.with_wind(x, z)`); change it at any time through `ResMut<Weather>`. A camp fire is one
+  component: `commands.spawn((Fire::campfire(), Transform::from_xyz(x, ground.height(x, z), z)))` (flames, embers,
+  smoke, a flickering shadowed light; the logs are your meshes). Fog follows the weather on top of your `Atmosphere`.
+  `scene.weather` in `we run` says what was drawn; on a phone check `scene.weather.quality` (the `effects` knob) and
+  keep the number of fires with `shadows: true` at the profile's `point_shadows` (iphone-11: 1). Full example below.
 - **Your own numbers in the report**: `fn s(mut r: ResMut<SceneReport>) { r.set("doors", 3); }` → `scene.doors`.
 - **Your own flags**: `Res<RunConfig>`, `cfg.get("weather")` reads `?weather=rain` (native: `--weather rain`).
 - **New pose**: add to `PoseCatalog` and to `[package.metadata.we] poses` in Cargo.toml. Poses that depend on the
@@ -170,6 +176,55 @@ fn numbers(cfg: Res<RunConfig>, mut report: ResMut<SceneReport>, mut gravity: Re
         gravity.0 = Vec3::new(0.0, -1.62, 0.0); // `?moon=1`
     }
     report.set("doors", 3); // -> `scene.doors` in `we run`
+}
+```
+
+A night camp with weather (complete file; keys 1-4 change the weather, E puts the fire out or lights it):
+```rust
+use we::advanced::{DeviceProfile, FogQuality, Step};
+use we::prelude::*;
+fn main() {
+    App::new()
+        .add_plugins(WePlugins::new("Night camp").tune_quality(tune))
+        .insert_resource(PoseCatalog::new().ground_pose("camp", [0.0, 6.0], [3.0, 0.0]))
+        .insert_resource(Weather::rain(0.6).with_wind(2.0, 0.5))
+        .add_systems(Startup, setup)
+        .add_systems(Update, (camp.run_if(resource_added::<Heightfield>), keys))
+        .run();
+}
+/// Rain is this game's look: give particles up early when the device is over budget, never completely.
+fn tune(p: &mut DeviceProfile, _cfg: &RunConfig) {
+    p.insert_step(1, Step::Effects(FogQuality::Medium)).insert_step(4, Step::Effects(FogQuality::Low));
+}
+fn setup(mut commands: Commands, assets: Res<AssetServer>) {
+    commands.spawn((ClusterMesh(assets.load("terrain-1.wecl")), Terrain));
+    commands.spawn(moonlight(Vec3::new(-0.35, -1.0, -0.5), 1200.0));
+    commands.spawn(Walker::at(0.0, 6.0));
+}
+fn camp(mut commands: Commands, ground: Res<Heightfield>) {
+    // the fire's base stands on the ground; its light casts shadows
+    commands.spawn((Fire::campfire(), Transform::from_xyz(3.0, ground.height(3.0, 0.0), 0.0)));
+    // a torch on a pole: small, no shadow, no smoke
+    commands.spawn((Fire { smoke: 0.0, ..Fire::torch() }, Transform::from_xyz(-2.0, ground.height(-2.0, 1.0) + 1.6, 1.0)));
+    // rain rings appear on water, splashes on the ground around the player
+    commands.spawn((Water::new(30.0, 30.0), Transform::from_xyz(-25.0, ground.height(-25.0, -25.0) + 1.0, -25.0)));
+}
+fn keys(keys: Res<ButtonInput<KeyCode>>, mut weather: ResMut<Weather>, mut fires: Query<&mut Fire>) {
+    let wind = weather.wind;
+    if keys.just_pressed(KeyCode::Digit1) {
+        *weather = Weather::clear();
+    } else if keys.just_pressed(KeyCode::Digit2) {
+        *weather = Weather::rain(0.8).with_wind(wind.x, wind.y);
+    } else if keys.just_pressed(KeyCode::Digit3) {
+        *weather = Weather::snow(0.6);
+    } else if keys.just_pressed(KeyCode::Digit4) {
+        *weather = Weather::fog(0.5);
+    }
+    if keys.just_pressed(KeyCode::KeyE) {
+        for mut fire in &mut fires {
+            fire.intensity = if fire.intensity > 0.0 { 0.0 } else { 1.0 }; // 0 = out: no flames, no light, smoke stays
+        }
+    }
 }
 ```
 

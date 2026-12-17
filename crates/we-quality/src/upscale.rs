@@ -30,7 +30,7 @@ use bevy::window::PrimaryWindow;
 
 const TAA_WGSL: &str = include_str!("taa.wgsl");
 const HISTORY_FORMAT: TextureFormat = TextureFormat::Rgba8UnormSrgb;
-const UNIFORM_BYTES: u64 = 64 * 3 + 16 * 3;
+const UNIFORM_BYTES: u64 = 64 * 3 + 16 * 4;
 
 /// Tuning of the temporal upscaler (resource; defaults are what the profiles were measured with).
 #[derive(Resource, Clone, Debug)]
@@ -54,11 +54,16 @@ pub struct UpscaleSettings {
     pub variant: u32,
     /// Present shader: 0 sharpen (5 loads), 1 copy (1 load).
     pub present: u32,
+    /// Reactive mask strength, 0..1 (0 = off). When on, the alpha of the scaled camera's main texture is read as
+    /// a mask: where a pass lowered it (weather particles: no motion vectors, a frame per pixel), the current
+    /// frame replaces the history by `(1 − alpha) × reactive`. Leave it 0 unless such a pass is running: every
+    /// other pass must leave alpha at 1.
+    pub reactive: f32,
 }
 
 impl Default for UpscaleSettings {
     fn default() -> Self {
-        UpscaleSettings { alpha: 0.12, gamma: 1.25, sharpen: 0.5, jitter_sign: 1.0, debug: 0.0, kernel: 2.3, variant: 0, present: 0 }
+        UpscaleSettings { alpha: 0.12, gamma: 1.25, sharpen: 0.5, jitter_sign: 1.0, debug: 0.0, kernel: 2.3, variant: 0, present: 0, reactive: 0.0 }
     }
 }
 
@@ -79,6 +84,7 @@ pub struct TaaCamera {
     pub kernel: f32,
     pub variant: u32,
     pub present: u32,
+    pub reactive: f32,
     /// Bumped when the history must be discarded (mode switch, scale change, teleport).
     pub generation: u32,
 }
@@ -158,7 +164,7 @@ pub(crate) fn apply_upscale(
             match tc {
                 Some(mut tc) => {
                     generation = tc.generation.wrapping_add(changed as u32);
-                    let want = TaaCamera { out_size, alpha: settings.alpha, gamma: settings.gamma, sharpen: settings.sharpen, jitter_sign: settings.jitter_sign, debug: settings.debug, kernel: settings.kernel, variant: settings.variant, present: settings.present, generation };
+                    let want = TaaCamera { out_size, alpha: settings.alpha, gamma: settings.gamma, sharpen: settings.sharpen, jitter_sign: settings.jitter_sign, debug: settings.debug, kernel: settings.kernel, variant: settings.variant, present: settings.present, reactive: settings.reactive, generation };
                     if *tc != want {
                         *tc = want;
                     }
@@ -166,7 +172,7 @@ pub(crate) fn apply_upscale(
                 }
                 None => {
                     commands.entity(e).insert((
-                        TaaCamera { out_size, alpha: settings.alpha, gamma: settings.gamma, sharpen: settings.sharpen, jitter_sign: settings.jitter_sign, debug: settings.debug, kernel: settings.kernel, variant: settings.variant, present: settings.present, generation },
+                        TaaCamera { out_size, alpha: settings.alpha, gamma: settings.gamma, sharpen: settings.sharpen, jitter_sign: settings.jitter_sign, debug: settings.debug, kernel: settings.kernel, variant: settings.variant, present: settings.present, reactive: settings.reactive, generation },
                         jitter,
                         bias,
                     ));
@@ -390,6 +396,9 @@ fn taa_resolve(
         b.extend_from_slice(&v.to_le_bytes());
     }
     for v in (prev * world_from_clip).to_cols_array() {
+        b.extend_from_slice(&v.to_le_bytes());
+    }
+    for v in [tc.reactive.clamp(0.0, 1.0), 0.0, 0.0, 0.0] {
         b.extend_from_slice(&v.to_le_bytes());
     }
     queue.write_buffer(&p.uniform, 0, &b);

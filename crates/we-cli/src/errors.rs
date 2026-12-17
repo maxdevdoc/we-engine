@@ -385,6 +385,11 @@ pub const REGISTRY: &[(&str, &str, &str)] = &[
         "WePlugins::tune_quality made the device profile invalid",
         "Edit the profile with its helpers (`keep_last`, `min_fog`, `drop_knob`, `start_at`): they keep every rung degrading its knob. A hand-written `p.ladder` must lower one knob per rung, each rung below the previous value of that knob and inside `p.knobs` ranges; `detail` names the first bad rung.",
     ),
+    (
+        "WE-0709",
+        "More fires than the effects budget draws (warning)",
+        "Only the fires nearest the camera get flames, embers and smoke: 8 at effects quality high, 4 at medium, 2 at low (governor knob `effects`, `we run` -> `scene.weather {fires, fires_drawn, quality}`); the others keep their light. Spawn fewer `Fire`s at once (despawn or hide the far ones with `Visibility::Hidden`), or start the device higher with `tune_quality(|p, _| { p.start_effects(FogQuality::High); })` if its GPU budget allows.",
+    ),
     // --- physics (we-physics via the facade) ---
     (
         "WE-0900",

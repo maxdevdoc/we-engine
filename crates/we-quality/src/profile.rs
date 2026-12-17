@@ -210,6 +210,10 @@ pub struct Knobs {
     /// Shadow-map filtering on every 3D camera (all shadows). Serde default `Gaussian` (Bevy's).
     #[serde(default)]
     pub shadow_filter: ShadowFilter,
+    /// Weather and fire particles (`we_light::WeatherQuality`: High = full counts, Medium = half, Low = a
+    /// quarter and no splashes, Off = none drawn; fire lights stay). Serde default `High`.
+    #[serde(default = "refl_default")]
+    pub effects: FogQuality,
 }
 
 fn refl_default() -> FogQuality {
@@ -266,6 +270,9 @@ pub enum Step {
     PointShadowSize(u32),
     /// Shadow filtering of every 3D camera (`Gaussian` → `Hardware2x2`).
     ShadowFilter(ShadowFilter),
+    /// Weather/fire particle budget. No built-in ladder has it (a game without weather would spend a rung on
+    /// nothing): add it with [`DeviceProfile::insert_step`].
+    Effects(FogQuality),
 }
 
 /// The knob a ladder rung changes (for [`DeviceProfile::keep_last`] / [`DeviceProfile::drop_knob`]).
@@ -281,6 +288,7 @@ pub enum Knob {
     PointShadows,
     PointShadowSize,
     ShadowFilter,
+    Effects,
 }
 
 impl Step {
@@ -296,6 +304,7 @@ impl Step {
             Step::PointShadows(_) => Knob::PointShadows,
             Step::PointShadowSize(_) => Knob::PointShadowSize,
             Step::ShadowFilter(_) => Knob::ShadowFilter,
+            Step::Effects(_) => Knob::Effects,
         }
     }
 }
@@ -436,6 +445,7 @@ impl DeviceProfile {
                 Step::PointShadows(v) => k.point_shadows = v,
                 Step::PointShadowSize(v) => k.point_shadow_size = v,
                 Step::ShadowFilter(v) => k.shadow_filter = v,
+                Step::Effects(v) => k.effects = v,
             }
         }
         self.clamp(k)
@@ -503,6 +513,7 @@ impl DeviceProfile {
                 Step::PointShadows(v) => v < k.point_shadows && self.knobs.point_shadows.contains(v as f32),
                 Step::PointShadowSize(v) => v < k.point_shadow_size && self.knobs.point_shadow_size.contains(v as f32),
                 Step::ShadowFilter(v) => v < k.shadow_filter,
+                Step::Effects(v) => v < k.effects,
             };
             if !ok {
                 return e(format!("ladder[{i}] {s:?} does not degrade from {k:?} or is out of range"));
@@ -564,6 +575,23 @@ impl DeviceProfile {
         self
     }
 
+    /// Starts with weather/fire particles at `q` (`Off` = none). Effects rungs that no longer degrade leave the
+    /// ladder.
+    pub fn start_effects(&mut self, q: FogQuality) -> &mut Self {
+        self.start.effects = q;
+        self.reorder_fixup();
+        self
+    }
+
+    /// Puts a rung into the ladder at `index` (clamped; 0 = given up first). Rungs that do not degrade from the
+    /// knobs before them are dropped, so the profile stays valid. For knobs no built-in ladder steps, e.g. a
+    /// rainy game: `p.insert_step(1, Step::Effects(FogQuality::Medium))`.
+    pub fn insert_step(&mut self, index: usize, step: Step) -> &mut Self {
+        self.ladder.insert(index.min(self.ladder.len()), step);
+        self.reorder_fixup();
+        self
+    }
+
     /// Starts the governor at rung `level` (clamped to the ladder) instead of the best quality: for a scene
     /// known to settle lower on this device, so the first seconds are not a descent with dropped frames.
     /// The governor can still step back up.
@@ -589,6 +617,7 @@ impl DeviceProfile {
                 Step::PointShadows(v) => v < k.point_shadows,
                 Step::PointShadowSize(v) => v < k.point_shadow_size,
                 Step::ShadowFilter(v) => v < k.shadow_filter,
+                Step::Effects(v) => v < k.effects,
             };
             if ok {
                 out.push(s);

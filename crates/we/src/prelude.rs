@@ -9,6 +9,8 @@ pub use crate::{Flashlight, WalkInput, Walker, WalkerCamera};
 pub use crate::{Pose, PoseCatalog, SceneReady, SceneReport, TourState};
 // --- we: open sea + dramatic sky (decision 0019) -------------------------------------------------------------
 pub use crate::{Ocean, OceanWaves, Sky};
+// --- we: weather (rain, snow, fog) and fire (decision 0032) ------------------------------------------------
+pub use crate::{Fire, Weather};
 // --- we: physics (materials, rigid + deformable bodies, cloth) ---------------------------------------------
 pub use crate::{Body, Gravity, Kick, PhysMaterial, Pin, Shape, Velocity, Wind};
 // --- we: mirrors, chrome, glass, cached lighting (we-probes) -----------------------------------------------

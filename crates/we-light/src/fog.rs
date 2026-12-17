@@ -183,9 +183,14 @@ impl Plugin for NightFogPlugin {
             .add_systems(RenderStartup, init_fog_pipeline.after(bevy::pbr::MeshPipelineSystems))
             .add_systems(ExtractSchedule, extract_fog)
             .add_systems(Render, prepare_fog.in_set(RenderSystems::PrepareResources))
-            .add_systems(Core3d, fog_pass.after(Core3dSystems::MainPass).before(Core3dSystems::EarlyPostProcess));
+            .add_systems(Core3d, fog_pass.in_set(FogPass).after(Core3dSystems::MainPass).before(Core3dSystems::EarlyPostProcess));
     }
 }
+
+/// The fog march + composite in each camera's `Core3d` schedule: passes that draw over the fogged scene
+/// (weather particles) order themselves `.after(FogPass)`.
+#[derive(SystemSet, Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct FogPass;
 
 /// Marks the `FogVolume` we spawn for [`FogMode::Bevy`].
 #[derive(Component)]

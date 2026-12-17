@@ -6133,6 +6133,7 @@ name = "we-light"
 version = "0.0.0"
 dependencies = [
  "bevy",
+ "naga",
  "wasm-bindgen",
 ]
 
@@ -6191,6 +6192,14 @@ checksum = "5eba2ec791141b0bf4db542f6b038a8f9310cee33e076cb181245780b09a24ff"
 dependencies = [
  "cfg-if",
  "hashbrown 0.16.1",
+]
+
+[[package]]
+name = "weather"
+version = "0.0.0"
+dependencies = [
+ "bevy",
+ "we",
 ]
 
 [[package]]

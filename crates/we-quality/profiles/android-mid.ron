@@ -26,7 +26,7 @@
     point_shadows: (min: 0.0, max: 8.0),
     point_shadow_size: (min: 256.0, max: 2048.0),
   ),
-  start: (resolution_scale: 0.67, cluster_lod_px: 2.0, shadow_map_size: 1024, shadow_cascades: 2, fog: Medium, msaa: 4, reflections: Medium, point_shadows: 1, point_shadow_size: 1024),
+  start: (resolution_scale: 0.67, cluster_lod_px: 2.0, shadow_map_size: 1024, shadow_cascades: 2, fog: Medium, msaa: 4, reflections: Medium, point_shadows: 1, point_shadow_size: 1024, effects: Medium),
   ladder: [
     ShadowFilter(Hardware2x2), ResolutionScale(0.6), ClusterLodPx(3.0), ShadowCascades(1), Reflections(Low), Msaa(1), ResolutionScale(0.55),
     ShadowMapSize(512), ClusterLodPx(4.0), ResolutionScale(0.5), ResolutionScale(0.45), ClusterLodPx(8.0), PointShadowSize(512), Fog(Low),
@@ -48,7 +48,7 @@
     "download": "goal: C3 and C7",
     "shader_compile_ms": "estimate: Android pipeline compile is slower than Apple; TODO measure",
     "features": "estimate: timestamp-query/shader-f16 vary by GPU/driver; TODO read adapter features on a device",
-    "knobs": "estimate: TODO calibrate ; fog order (ADR 0022): medium/low/off rungs last (medium/low are 1/4-1/8-res marches, cheap; they carry the flashlight beam); point shadows (ADR 0023): 1 shadowed point lights, 1024 px cubes -> 512 late; estimate from Mac numbers, TODO measure on device ; shadow filter (ADR 0024): Gaussian start, Hardware2x2 as the first rung (Mac Safari: a full-screen shadowed lamp costs +3.7 ms with the Gaussian cube filter, +0.1 ms with hw; moon cascades and Chrome: no measurable difference; FLIP vs Gaussian 0.0001-0.012 at 640x360)",
+    "knobs": "estimate: TODO calibrate ; fog order (ADR 0022): medium/low/off rungs last (medium/low are 1/4-1/8-res marches, cheap; they carry the flashlight beam); point shadows (ADR 0023): 1 shadowed point lights, 1024 px cubes -> 512 late; estimate from Mac numbers, TODO measure on device ; shadow filter (ADR 0024): Gaussian start, Hardware2x2 as the first rung (Mac Safari: a full-screen shadowed lamp costs +3.7 ms with the Gaussian cube filter, +0.1 ms with hw; moon cascades and Chrome: no measurable difference; FLIP vs Gaussian 0.0001-0.012 at 640x360) ; effects (ADR 0032): weather/fire particles start at medium (half the counts); estimate: on the Mac the particles cost <= 0.1-0.65 ms GPU at any level, not measured on device",
     "thermal": "estimate: Android mid phones throttle earlier; TODO measure",
   },
 )

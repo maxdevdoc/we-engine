@@ -27,6 +27,10 @@ struct Taa {
     // previous frame clip <- current frame clip (unjittered; = prev_clip_from_world · world_from_clip):
     // one matrix product per pixel in the lean resolve
     prev_clip_from_clip: mat4x4<f32>,
+    // x: reactive strength (0 = off). The alpha of the camera's main texture is then a reactive mask in the
+    // manner of FSR 2's: where a pass cleared it toward 0 (weather particles: things that move without motion
+    // vectors and live a frame per pixel), the current frame replaces the history instead of blending at ~0.1.
+    extra: vec4<f32>,
 };
 
 @group(0) @binding(0) var<uniform> taa: Taa;
@@ -106,7 +110,8 @@ fn resolve(in: VsOut) -> @location(0) vec4<f32> {
             mx = max(mx, c);
         }
     }
-    let cur = textureLoad(color_tex, k, 0).rgb;
+    let cur4 = textureLoad(color_tex, k, 0);
+    let cur = cur4.rgb;
     let mu = m1 / 9.0;
     let sigma = sqrt(max(m2 / 9.0 - mu * mu, vec3<f32>(0.0)));
     let gamma = taa.misc.y;
@@ -151,7 +156,9 @@ fn resolve(in: VsOut) -> @location(0) vec4<f32> {
     let wc = a / (1.0 + luma(cur));
     let wh = (1.0 - a) / (1.0 + luma(hist));
     let res = (cur * wc + hist * wh) / max(wc + wh, 1.0e-5);
-    return vec4<f32>(res, 1.0);
+    // reactive pixels: the jitter-cancelled bilinear current frame instead of the accumulated one
+    let react = clamp((1.0 - cur4.a) * taa.extra.x, 0.0, 1.0);
+    return vec4<f32>(mix(res, smooth_cur, react), 1.0);
 }
 
 // Present: history -> output target, sharpened within the local min/max (no halos), CAS-like. Uses only
@@ -180,20 +187,21 @@ fn present(in: VsOut) -> @location(0) vec4<f32> {
 // sample only (cost floor of a full-resolution pass, for measurements).
 
 struct Cross {
-    c: vec3<f32>,
+    c: vec4<f32>,
     mn: vec3<f32>,
     mx: vec3<f32>,
 };
 
 fn lean_current(k: vec2<i32>, imax: vec2<i32>) -> Cross {
-    let c = textureLoad(color_tex, k, 0).rgb;
+    let c4 = textureLoad(color_tex, k, 0);
+    let c = c4.rgb;
     let n = textureLoad(color_tex, max(k - vec2<i32>(0, 1), vec2<i32>(0)), 0).rgb;
     let s = textureLoad(color_tex, min(k + vec2<i32>(0, 1), imax), 0).rgb;
     let e = textureLoad(color_tex, min(k + vec2<i32>(1, 0), imax), 0).rgb;
     let w = textureLoad(color_tex, max(k - vec2<i32>(1, 0), vec2<i32>(0)), 0).rgb;
     let mn = min(c, min(min(n, s), min(e, w)));
     let mx = max(c, max(max(n, s), max(e, w)));
-    return Cross(c, mn, mx);
+    return Cross(c4, mn, mx);
 }
 
 fn lean_resolve(pos: vec2<f32>, catmull: bool) -> vec4<f32> {
@@ -205,7 +213,7 @@ fn lean_resolve(pos: vec2<f32>, catmull: bool) -> vec4<f32> {
     let imax = vec2<i32>(isize) - vec2<i32>(1);
     let k = clamp(vec2<i32>(floor(p - j)), vec2<i32>(0), imax);
     let cs = lean_current(k, imax);
-    let cur = cs.c;
+    let cur = cs.c.rgb;
     let d = (vec2<f32>(k) + 0.5 + j - p) * (out_size / isize);
     let w = exp(-taa.misc.w * dot(d, d));
     let depth = textureLoad(depth_tex, k, 0);
@@ -228,7 +236,13 @@ fn lean_resolve(pos: vec2<f32>, catmull: bool) -> vec4<f32> {
     let a = taa.out_params.z * w;
     let wc = a / (1.0 + luma(cur));
     let wh = (1.0 - a) / (1.0 + luma(hist));
-    return vec4<f32>((cur * wc + hist * wh) / max(wc + wh, 1.0e-5), 1.0);
+    var res = (cur * wc + hist * wh) / max(wc + wh, 1.0e-5);
+    // reactive pixels (rare: only under weather particles): the jitter-cancelled bilinear current frame
+    let react = clamp((1.0 - cs.c.a) * taa.extra.x, 0.0, 1.0);
+    if (react > 0.004) {
+        res = mix(res, textureSampleLevel(color_tex, lin_sampler, (p - j) / isize, 0.0).rgb, react);
+    }
+    return vec4<f32>(res, 1.0);
 }
 
 @fragment

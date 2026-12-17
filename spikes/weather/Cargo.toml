@@ -1,0 +1,15 @@
+[package]
+name = "weather"
+version = "0.0.0"
+edition.workspace = true
+license.workspace = true
+publish = false
+
+# `we build` / `we snapshot` defaults (`--query weather=rain|snow|fog|clear`)
+[package.metadata.we]
+poses = "fire,camp,lake,forest"
+
+[dependencies]
+we = { path = "../../crates/we" }
+# no features: lets `#[derive(Resource)]` resolve `bevy::ecs` (versions/features come from `we`)
+bevy = { version = "=0.20.1", default-features = false }

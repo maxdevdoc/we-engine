@@ -58,7 +58,7 @@ pub fn knobs_from_json(v: &Value, base: &Knobs) -> Option<Knobs> {
         return None;
     }
     let mut parts = vec![];
-    for (key, field) in [("res", "resolution_scale"), ("lod", "cluster_lod_px"), ("shadow", "shadow_map_size"), ("casc", "shadow_cascades"), ("fog", "fog"), ("msaa", "msaa"), ("refl", "reflections"), ("pshadow", "point_shadows"), ("psize", "point_shadow_size"), ("sfilter", "shadow_filter")] {
+    for (key, field) in [("res", "resolution_scale"), ("lod", "cluster_lod_px"), ("shadow", "shadow_map_size"), ("casc", "shadow_cascades"), ("fog", "fog"), ("msaa", "msaa"), ("refl", "reflections"), ("pshadow", "point_shadows"), ("psize", "point_shadow_size"), ("sfilter", "shadow_filter"), ("fx", "effects")] {
         match &v[field] {
             Value::Null => {}
             Value::String(s) => parts.push(format!("{key}:{s}")),

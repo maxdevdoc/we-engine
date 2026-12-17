@@ -142,6 +142,23 @@ fn populate(mut commands: Commands, ground: Res<Heightfield>, assets: Res<AssetS
   `reflections` (High/Medium/Low → ocean high/medium/low); pin `?ocean=high|medium|low`, fine `oceangrid= oceanwaves=
   oceandetail= foam=0|1 rays= spray=`; report `scene.ocean {quality, vertices, triangles, waves, detail, amplitude_m}`.
   Looks best on an `Hdr` camera with `Bloom` (`WalkerCamera`, see spikes/ocean). Demo: `spikes/ocean` (`?preset=storm|moon|golden`).
+- Weather and fire (docs/decisions/0032-weather-fire.md): `commands.insert_resource(Weather::rain(0.7))` — a resource,
+  default `Weather::clear()`; also `Weather::fog(i)`, `Weather::snow(i)`, `.with_wind(x, z)` (m/s); fields `kind` (`we::WeatherKind`),
+  `intensity` 0..1, `wind`; change it any time (`*weather = Weather::snow(0.5)`). Rain streaks and snowflakes follow the camera, are
+  lit by the moon, the ambient light, the flashlight cone and fires, and sink into the same fog as the scene; rain makes splashes on
+  the `Heightfield` and rings on `Water`. The fog follows the weather (your `Atmosphere` × the weather: at intensity 1 distance fog
+  ×6 for fog, ×3.5 snow, ×2.5 rain; snow and fog brighten it). No occlusion: it also rains under roofs and trees.
+  `commands.spawn((Fire::campfire(), Transform::from_xyz(x, ground.height(x, z), z)))` = flames, embers, smoke and a flickering warm
+  `PointLight` with a shadow, at the entity (its base; logs and stones are your meshes). `Fire::torch()`, `Fire::scaled(2.0)`; fields
+  `size, height, intensity` (0 = out: no flames, no light, the smoke stays), `tint, color, light` (lumens), `light_range, shadows,
+  flicker, smoke, embers`. Wind leans the flames and carries the smoke. Everything is one render pipeline without textures (WebKit
+  cold load: one pipeline more) and one pass after the fog; flames glow more on an `Hdr` camera with `Bloom`, and work without.
+  Quality: governor knob `effects` (`high|medium|low|off` = particle counts ×1 / ×0.5 / ×0.25 / none; fires drawn 8 / 4 / 2 / 0,
+  splashes off at low; iphone-11 and android-mid start at medium); `?fx=off|low|medium|high` pins it, `?knobs=…,fx:low`;
+  no built-in ladder steps it (in a rainy game: `p.insert_step(1, Step::Effects(FogQuality::Low))` in `tune_quality`).
+  Report `scene.weather {kind, intensity, quality, particles, draws, fires, fires_drawn}`; warning WE-0709 = more fires than the
+  budget draws. The shadowed light is the expensive part of a fire (a point-light shadow: knob `point_shadows`), not the flames:
+  `Fire { shadows: false, ..Fire::campfire() }` for the second and third fire. Demo: `spikes/weather` (`?weather=rain|snow|fog`).
 - Own components/resources: `#[derive(Component)]`, `#[derive(Resource)]` work (the template's Cargo.toml lists
   `bevy` without features for the derive paths; keep that line). `DetectChanges` (`is_added()`, `is_changed()`) is in the prelude.
 - Sound (cargo feature `audio` of `we`): `Res<Sounds>` -> `sounds.ambient(SoundKind::Wind, 0.3)`, `.at(kind, pos, vol)`
@@ -194,7 +211,7 @@ fn populate(mut commands: Commands, ground: Res<Heightfield>, assets: Res<AssetS
 ## What WePlugins does for you
 WeCompatPlugin (first) -> DefaultPlugins on canvas `#we` (assets from `web/assets/` = `dist/assets/`) ->
 cluster runtime -> QualityPlugin(profile: GPU timestamps, governor stepping resolution scale, cluster LOD px,
-shadow map size/cascades, point-light shadows (count, cube size), shadow filter, MSAA, fog quality, reflections, upscaler) -> PhysicsPlugin (Rapier rigid + XPBD deformables, fixed
+shadow map size/cascades, point-light shadows (count, cube size), shadow filter, MSAA, fog quality, reflections, weather/fire particles, upscaler) -> PhysicsPlugin (Rapier rigid + XPBD deformables, fixed
 step, knobs from the profile's `physics:` section: step_hz, substeps, solver_iterations, max_deformables,
 freeze_distance; CPU governor) -> runtime (walker, atmosphere, poses, report, snapshots). Physics starts at
 scene-ready; snapshots run it deterministically to `?simt=4` s first.
@@ -235,7 +252,7 @@ fn tune(p: &mut DeviceProfile, cfg: &RunConfig) {
     // also: p.drop_knob(Knob::Msaa) (never give it up), or write p.ladder / p.start by hand (WE-0708 if invalid)
 }
 ```
-Knobs: `Resolution, ClusterLod, ShadowMapSize, ShadowCascades, Fog, Msaa, Reflections, PointShadows, PointShadowSize, ShadowFilter`
+Knobs: `Resolution, ClusterLod, ShadowMapSize, ShadowCascades, Fog, Msaa, Reflections, PointShadows, PointShadowSize, ShadowFilter, Effects`
 (`p.start_shadow_filter(ShadowFilter::Hardware2x2)` starts with hard shadow edges; `drop_knob(Knob::ShadowFilter)` keeps them soft). Read the result in
 `we run`: `governor.ladder`, `governor.start_level`, `governor.decisions`.
 Knobs that would recompile pipelines never change after scene-ready: MSAA is decided at the loading veil (scene-ready
@@ -243,7 +260,7 @@ waits for the rebuild; iPhone profiles start with TAA, MSAA off) and fog `off` k
 
 ## Page flags (`we run --query 'k=v&..'`; native `cargo run -- --k v`)
 `pose=<name>` pin camera (controls off, fixed 60 Hz virtual time) · `snapshot=1` capture PNG at `w=640&h=360` ·
-`profile=<id>` · `gov=0` · `level=N` start rung · `knobs=res:0.75,lod:2,shadow:1024,casc:2,fog:medium,msaa:4,refl:medium,pshadow:2,psize:1024,sfilter:gauss|hw`
+`profile=<id>` · `gov=0` · `level=N` start rung · `knobs=res:0.75,lod:2,shadow:1024,casc:2,fog:medium,msaa:4,refl:medium,pshadow:2,psize:1024,sfilter:gauss|hw,fx:high`
 (pin quality knobs, any subset; snapshots honour them) · `phys=hz:60,sub:6,it:3,def:4,freeze:40` · `texfmt=astc|bc7|etc2|rgba` ·
 `emu=828x1792` (canvas of a phone's physical pixels) · `scale=0.5` pin the internal resolution · `upscale=off|taa`
 (temporal upscaling; also `knobs=…,up:taa`) · `shadowcache=0` draw every shadow caster every frame (A/B) · `hiz=0|1|auto` occlusion culling of clusters (default auto) · `passes=1` · `frames=600` frames sampled after the scene is ready ·
@@ -304,7 +321,7 @@ WE-09xx physics (0900 bad PhysMaterial, 0901 Body without shape, 0902 deformable
 warnings 0904 deformable budget, 0905 physics over CPU budget, 0906 fell out, 0907 unstable reset, 0908 mesh not loaded) ·
 WE-07xx game runtime (0700 asset failed to load: run tools/gen-assets.sh; 0701 unknown pose; 0702 unknown
 profile; 0703 scene not ready; 0704 snapshot readback; warning 0706 pose inside a collider; 0707 retired (point-light
-shadows on cluster meshes work now); 0708 tune_quality left an invalid profile) · WE-08xx release build (0800 over the size budget,
+shadows on cluster meshes work now); 0708 tune_quality left an invalid profile; warning 0709 more fires than the effects budget draws) · WE-08xx release build (0800 over the size budget,
 0801 wasm-opt missing). Full table with hints: docs/errors.md.
 
 ## Other commands
