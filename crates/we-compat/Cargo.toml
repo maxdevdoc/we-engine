@@ -19,3 +19,5 @@ js-sys = "0.3"
 [dev-dependencies]
 # Validates that rewritten WGSL is still valid WGSL (same naga as wgpu 30).
 naga = { version = "=30.0.2", features = ["wgsl-in"] }
+# reads run logs in tests/pipeline_cost.rs
+serde_json = "1"

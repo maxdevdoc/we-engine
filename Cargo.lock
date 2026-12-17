@@ -6115,6 +6115,7 @@ dependencies = [
  "bevy_app",
  "js-sys",
  "naga",
+ "serde_json",
  "tracing",
  "wasm-bindgen",
 ]
