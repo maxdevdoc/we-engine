@@ -915,7 +915,6 @@ dependencies = [
  "bevy_render",
  "bevy_shader",
  "bevy_shape",
- "bevy_sprite_render",
  "bevy_transform",
  "bevy_utils",
  "bytemuck",
@@ -1025,7 +1024,6 @@ dependencies = [
  "bevy_render",
  "bevy_shader",
  "bevy_shape",
- "bevy_sprite",
  "bevy_sprite_render",
  "bevy_state",
  "bevy_tasks",
@@ -5237,6 +5235,7 @@ dependencies = [
 name = "we-compat"
 version = "0.0.0"
 dependencies = [
+ "bevy",
  "bevy_app",
  "js-sys",
  "tracing",
