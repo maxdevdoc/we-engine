@@ -236,7 +236,7 @@ if ('serviceWorker' in navigator && !env.run && isSecureContext && Q.get('sw') !
   window.AudioContext = W; if (window.webkitAudioContext) window.webkitAudioContext = W;
   const resume = () => all.forEach(c => { if (c.state !== 'running') c.resume().catch(() => {}); });
   for (const ev of ['pointerdown', 'keydown', 'touchend']) addEventListener(ev, resume, { capture: true }); })();
-const inp = { mx: 0, my: 0, lx: 0, ly: 0, flash: 0, touch: false, installed: false };
+const inp = { mx: 0, my: 0, lx: 0, ly: 0, flash: 0, jump: 0, touch: false, jumpUi: false, installed: false };
 export function install_input() {
   if (inp.installed) return; inp.installed = true;
   const canvas = document.getElementById('we') || document.querySelector('canvas');
@@ -246,12 +246,15 @@ export function install_input() {
   // touch UI: left half = virtual stick, right half = drag to look, button = flashlight
   const ui = document.createElement('div');
   ui.innerHTML = '<div id="we-stick" style="position:fixed;width:110px;height:110px;margin:-55px 0 0 -55px;border-radius:50%;border:2px solid rgba(255,255,255,.35);display:none;pointer-events:none"><div style="position:absolute;left:35px;top:35px;width:40px;height:40px;border-radius:50%;background:rgba(255,255,255,.35)"></div></div>'
-    + '<button id="we-flash" style="position:fixed;right:18px;bottom:28px;width:64px;height:64px;border-radius:50%;border:2px solid rgba(255,255,255,.5);background:rgba(0,0,0,.35);color:#fff;font:600 13px system-ui;display:none;touch-action:none">F</button>';
+    + '<button id="we-flash" style="position:fixed;right:18px;bottom:28px;width:64px;height:64px;border-radius:50%;border:2px solid rgba(255,255,255,.5);background:rgba(0,0,0,.35);color:#fff;font:600 13px system-ui;display:none;touch-action:none">F</button>'
+    + '<button id="we-jump" style="position:fixed;right:96px;bottom:28px;width:64px;height:64px;border-radius:50%;border:2px solid rgba(255,255,255,.5);background:rgba(0,0,0,.35);color:#fff;font:600 20px system-ui;display:none;touch-action:none">&#8679;</button>';
   document.body.appendChild(ui);
   const stick = document.getElementById('we-stick'), knob = stick.firstChild, btn = document.getElementById('we-flash');
-  const showTouch = () => { inp.touch = true; btn.style.display = 'block'; };
+  const jbtn = document.getElementById('we-jump');
+  const showTouch = () => { inp.touch = true; btn.style.display = 'block'; if (inp.jumpUi) jbtn.style.display = 'block'; };
   if (coarse) showTouch();
   btn.addEventListener('pointerdown', e => { e.preventDefault(); e.stopPropagation(); inp.flash++; });
+  jbtn.addEventListener('pointerdown', e => { e.preventDefault(); e.stopPropagation(); inp.jump++; });
   let moveId = null, lookId = null, ox = 0, oy = 0, px = 0, py = 0;
   const R = 55;
   const down = e => { if (e.pointerType !== 'touch') return; showTouch();
@@ -264,8 +267,10 @@ export function install_input() {
   addEventListener('pointerdown', down, { passive: false }); addEventListener('pointermove', move, { passive: false });
   addEventListener('pointerup', up); addEventListener('pointercancel', up);
 }
-/// [move_x, move_y, look_dx, look_dy, flash_presses, touch_ui] — look/flash reset on read.
-export function read_input() { const r = [inp.mx, inp.my, inp.lx, inp.ly, inp.flash, inp.touch ? 1 : 0]; inp.lx = 0; inp.ly = 0; inp.flash = 0; return new Float32Array(r); }
+/// [move_x, move_y, look_dx, look_dy, flash_presses, touch_ui, jump_presses] — look/flash/jump reset on read.
+export function read_input() { const r = [inp.mx, inp.my, inp.lx, inp.ly, inp.flash, inp.touch ? 1 : 0, inp.jump]; inp.lx = 0; inp.ly = 0; inp.flash = 0; inp.jump = 0; return new Float32Array(r); }
+/// Third-person games: the round jump button next to the flashlight one (touch devices only).
+export function set_jump_ui(on) { inp.jumpUi = on; const b = document.getElementById('we-jump'); if (b) b.style.display = on && inp.touch ? 'block' : 'none'; }
 export function set_flash_ui(on) { const b = document.getElementById('we-flash'); if (b) b.style.background = on ? 'rgba(255,230,160,.45)' : 'rgba(0,0,0,.35)'; }
 export function now() { return T(); }
 export function cpu_last() { return cpuLast; }
@@ -322,6 +327,7 @@ export function post_snapshot(pose, run, meta, bytes) {
         pub fn install_input();
         pub fn read_input() -> Vec<f32>;
         pub fn set_flash_ui(on: bool);
+        pub fn set_jump_ui(on: bool);
         pub fn now() -> f64;
         pub fn cpu_last() -> f64;
         pub fn frame_counters() -> Vec<f64>;
@@ -351,9 +357,10 @@ mod imp {
         t0();
     }
     pub fn read_input() -> Vec<f32> {
-        vec![0.0; 6]
+        vec![0.0; 7]
     }
     pub fn set_flash_ui(_: bool) {}
+    pub fn set_jump_ui(_: bool) {}
     /// ms since process start (the web side: since navigation start).
     pub fn now() -> f64 {
         t0().elapsed().as_secs_f64() * 1000.0

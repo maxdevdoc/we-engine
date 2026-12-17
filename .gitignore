@@ -4,3 +4,6 @@
 bench/walker/threejs/node_modules/
 /.we/
 /snapshots/
+
+# showcase source assets (bench/showcase/tools/fetch-assets.sh downloads them)
+/bench/showcase/assets-src/

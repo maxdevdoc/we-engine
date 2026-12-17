@@ -116,6 +116,28 @@ fn populate(mut commands: Commands, ground: Res<Heightfield>, assets: Res<AssetS
   `Flashlight { on, intensity, range, angle, color }` (spot light + shadow + volumetric beam), `WalkInput`
   (this frame's movement/look/run/toggle/touch). Desktop: click = pointer lock, WASD/arrows, mouse, Shift, F.
   Touch: left half = stick, right half = drag look, round F button. Native: click grabs the cursor, Esc frees.
+- Third person (docs/decisions/0033-character.md): `commands.spawn((Walker::at(x, z), ThirdPerson::default()))` = the same
+  walker seen from an orbit camera behind it (controls unchanged; Space / touch button = jump); the body is a grey
+  capsule until you add `Character::new("hero.glb")` to the same entity (cargo feature `character` of `we`).
+  `ThirdPerson { distance, min_distance, height, shoulder, turn_speed, jump_height, gravity, .. }`; state to read:
+  `facing`, `altitude`, `speed`, `camera_distance`. The camera is pulled in so it stays above the terrain, outside
+  `Collider` footprints and in front of fixed `Body` walls. The jump is the body's arc (footprints are not jumped over).
+  Poses: `ground_pose` = the player stands there, camera behind (the gameplay view); `pose(eye, target)` = that exact
+  camera, the body stays where it stood. While a free pose is pinned (`?pose=`, snapshots) `facing`, `altitude` and
+  the `Character` state are yours (set them per pose to show a state).
+- Characters: `Character::new("hero.glb")` + `Transform` (feet; looks along -Z) on any entity: skinned glTF, clips
+  played by name with crossfades. Locomotion from two fields: `speed` (m/s: idle below `walk_from`, then the walk and
+  run clips blended so the stride matches the speed: no foot sliding) and `airborne` (jump clip); `ThirdPerson` sets
+  both for the player, you set them for NPCs. `.clips(idle, walk, run, jump)` (defaults `Idle_Loop, Walk_Loop,
+  Jog_Fwd_Loop, Jump_Loop`), `.speeds(walk_mps, run_mps)` = ground speed each clip was animated for (0.98, 5.36),
+  `.scaled(s)`, `fade` (s). Any other clip: `c.play("Sitting_Idle_Loop")` (loop), `c.play_once("Sitting_Enter")
+  .then("Sitting_Idle_Loop")`, `c.stop()` (back to locomotion); `seek: Some(t)` holds a posed frame. Build the model
+  offline: `we-cluster character body.gltf --clips library.glb --keep Idle_Loop,Walk_Loop,Jog_Fwd_Loop,Jump_Loop
+  -o web/assets/hero.glb [--max-texture 512]` = one skeleton, only those clips (retargeted by joint name onto this
+  body), textures as `hero.<material>.base|normal|orm.wetex`; `--head-from fullbody.gltf` adds only the head of
+  another body (outfits without one), `--tint <material>=<rrggbb>` colours a grey hair texture. Errors: WE-0710 unknown clip, WE-0711 model without skin/clips, WE-0712
+  feature off. Costs (Mac, ADR 0033): +0.32 MB brotli of wasm with the feature, +2 pipelines (skinned main pass and
+  shadow depth), ~0.4 MB glb + 1.4 MB textures for a 14 K-triangle body with 10 clips. Demo: `spikes/character`.
 - Meshes: `ClusterMesh(Handle<.wecl>)` (any number of instances per asset) + `ClusterMaterial` — PBR like
   `StandardMaterial` (same lights, shadows, fog, bloom, tonemapping): `base_color, perceptual_roughness, metallic,
   reflectance, emissive, alpha_cutoff` (leaf cards), `textures: ClusterTextures { base_color, normal, orm, emissive }`
@@ -258,6 +280,49 @@ Knobs: `Resolution, ClusterLod, ShadowMapSize, ShadowCascades, Fog, Msaa, Reflec
 Knobs that would recompile pipelines never change after scene-ready: MSAA is decided at the loading veil (scene-ready
 waits for the rebuild; iPhone profiles start with TAA, MSAA off) and fog `off` keeps distance fog (only the volumetric pass goes).
 
+### A third-person character
+```rust
+use we::prelude::*;
+fn main() {
+    we::app("Ranger")
+        .insert_resource(Heightfield::flat(0.0, 60.0))
+        .insert_resource(PoseCatalog::new().ground_pose("start", [0.0, 0.0], [0.0, -10.0]))
+        .add_systems(Startup, setup)
+        .add_systems(Update, (sit, guard))
+        .run();
+}
+#[derive(Component)]
+struct Guard;
+fn setup(mut commands: Commands) {
+    commands.spawn(moonlight(Vec3::new(-0.3, -1.0, -0.4), 2000.0));
+    // the player: walker + orbit camera + animated body (web/assets/hero.glb from `we-cluster character`)
+    commands.spawn((Walker::at(0.0, 0.0), ThirdPerson { distance: 4.0, ..default() }, Character::new("hero.glb")));
+    // an NPC: same model, you drive `speed` / `play`
+    commands.spawn((Character::new("hero.glb"), Transform::from_xyz(3.0, 0.0, -4.0), Collider::Circle(0.35), Guard));
+}
+/// C: sit down and stay seated; moving stands up.
+fn sit(keys: Res<ButtonInput<KeyCode>>, input: Res<WalkInput>, mut player: Single<&mut Character, With<ThirdPerson>>) {
+    if keys.just_pressed(KeyCode::KeyC) {
+        player.play_once("Sitting_Enter").then("Sitting_Idle_Loop");
+    } else if player.action.is_some() && input.movement.length() > 0.2 {
+        player.play_once("Sitting_Exit");
+    }
+}
+/// The guard paces a 6 m line at walking speed, turning at the ends.
+fn guard(time: Res<Time>, mut q: Query<(&mut Character, &mut Transform), With<Guard>>) {
+    for (mut c, mut t) in &mut q {
+        let dir = if (time.elapsed_secs() / 6.0) as u32 % 2 == 0 { -1.0 } else { 1.0 };
+        t.translation.z += dir * 1.0 * time.delta_secs();
+        t.rotation = Quat::from_rotation_y(if dir < 0.0 { 0.0 } else { std::f32::consts::PI });
+        if c.speed != 1.0 {
+            c.speed = 1.0;
+        }
+    }
+}
+```
+Cargo.toml: `we = { path = "..", features = ["character"] }`. Without the feature the code compiles and runs (capsule
+body, WE-0712 warning). Touch: left half = stick, right half = orbit, round buttons = jump and flashlight.
+
 ## Page flags (`we run --query 'k=v&..'`; native `cargo run -- --k v`)
 `pose=<name>` pin camera (controls off, fixed 60 Hz virtual time) · `snapshot=1` capture PNG at `w=640&h=360` ·
 `profile=<id>` · `gov=0` · `level=N` start rung · `knobs=res:0.75,lod:2,shadow:1024,casc:2,fog:medium,msaa:4,refl:medium,pshadow:2,psize:1024,sfilter:gauss|hw,fx:high`
@@ -322,6 +387,7 @@ warnings 0904 deformable budget, 0905 physics over CPU budget, 0906 fell out, 09
 WE-07xx game runtime (0700 asset failed to load: run tools/gen-assets.sh; 0701 unknown pose; 0702 unknown
 profile; 0703 scene not ready; 0704 snapshot readback; warning 0706 pose inside a collider; 0707 retired (point-light
 shadows on cluster meshes work now); 0708 tune_quality left an invalid profile; warning 0709 more fires than the effects budget draws) · WE-08xx release build (0800 over the size budget,
+shadows on cluster meshes work now); 0708 tune_quality left an invalid profile; warnings 0709 Character clip not in the .glb, 0710 Character model without skin/clips, 0711 `character` feature off) · WE-08xx release build (0800 over the size budget,
 0801 wasm-opt missing). Full table with hints: docs/errors.md.
 
 ## Other commands
@@ -341,6 +407,6 @@ shadows on cluster meshes work now); 0708 tune_quality left an invalid profile; 
   (`<target>/we-build-owners.json`), and writes `dist/we-build.json`; `we run` fails with WE-0110 when the page's
   `engine_rev` differs from it (warning WE-0111: engine sources edited after the build). Measure only via `we build`.
 - Bevy features: one set for the whole engine (`[workspace.dependencies] bevy` in the root Cargo.toml). Do NOT add
-  Bevy features in your game (each new set = a full Bevy rebuild + bigger wasm); opt-ins: `we = { .., features = ["gltf"] }`.
+  Bevy features in your game (each new set = a full Bevy rebuild + bigger wasm); opt-ins: `we = { .., features = ["character"] }` (animated characters), `"audio"`, `"gltf"`.
 - Longer guide: docs/agent-guide.md. Everything in one file (this + guide + prelude API with signatures + errors +
   formats, ~30k tokens): llms-full.txt (generated: `we docs`). Design: docs/ARCHITECTURE.md, docs/decisions/0009-facade.md.

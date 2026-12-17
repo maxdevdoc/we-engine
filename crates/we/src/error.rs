@@ -23,6 +23,12 @@ pub enum WeError {
     FireBudget { fires: u32, drawn: u32, quality: String },
     /// Warning: a pose put the camera inside a [`crate::Collider`] footprint; the camera was moved out.
     PoseInCollider { pose: String, moved_m: f32, at: [f32; 2] },
+    /// Warning: a [`crate::Character`] was asked for a clip its `.glb` does not have.
+    UnknownClip { model: String, clip: String, known: Vec<String> },
+    /// Warning: a [`crate::Character`] model has no skin or no animation: nothing is drawn.
+    CharacterNotRigged { model: String, skins: usize, clips: usize },
+    /// Warning: a [`crate::Character`] was spawned but `we` was built without its `character` feature.
+    CharacterFeatureOff { model: String },
 }
 
 impl WeError {
@@ -37,6 +43,9 @@ impl WeError {
             WeError::PoseInCollider { .. } => "WE-0706",
             WeError::BadQualityTuning { .. } => "WE-0708",
             WeError::FireBudget { .. } => "WE-0709",
+            WeError::UnknownClip { .. } => "WE-0710",
+            WeError::CharacterNotRigged { .. } => "WE-0711",
+            WeError::CharacterFeatureOff { .. } => "WE-0712",
         }
     }
 
@@ -51,6 +60,9 @@ impl WeError {
             WeError::PoseInCollider { .. } => HINT_0706,
             WeError::BadQualityTuning { .. } => HINT_0708,
             WeError::FireBudget { .. } => HINT_0709,
+            WeError::UnknownClip { .. } => HINT_0710,
+            WeError::CharacterNotRigged { .. } => HINT_0711,
+            WeError::CharacterFeatureOff { .. } => HINT_0712,
         }
     }
 }
@@ -66,6 +78,11 @@ impl fmt::Display for WeError {
             WeError::Snapshot { detail } => write!(f, "{} snapshot failed: {detail}", self.code()),
             WeError::BadQualityTuning { profile, detail } => write!(f, "{} tune_quality left profile '{profile}' invalid (the stock profile is used): {detail}", self.code()),
             WeError::FireBudget { fires, drawn, quality } => write!(f, "{} {fires} fires, {drawn} drawn with flames at effects quality '{quality}'", self.code()),
+            WeError::UnknownClip { model, clip, known } => write!(f, "{} character '{model}' has no clip '{clip}'; known: {}", self.code(), known.join(", ")),
+            WeError::CharacterNotRigged { model, skins, clips } => {
+                write!(f, "{} character '{model}' cannot be animated: {skins} skin(s), {clips} clip(s) under an animated root; nothing is drawn", self.code())
+            }
+            WeError::CharacterFeatureOff { model } => write!(f, "{} Character '{model}' spawned, but `we` was built without the `character` feature: nothing is drawn", self.code()),
             WeError::PoseInCollider { pose, moved_m, at } => write!(
                 f,
                 "{} pose '{pose}': the eye was inside a Collider footprint; moved {moved_m:.2} m out to ({:.1}, {:.1})",
@@ -82,6 +99,9 @@ impl std::error::Error for WeError {}
 pub(crate) const HINT_0516: &str = "A page (`<mesh>.L<n>.weclp`) or full texture (`<tex>.full.wetex` and its KTX2) that `we build` wrote next to the asset is missing from dist or corrupt: rebuild with `we build web` (dist must come from one build), check the server serves every file in dist/assets; the asset keeps drawing at its coarser level. `we build web --no-stream` ships whole files instead.";
 pub(crate) const HINT_0706: &str = "Move the pose (or the tree/rock/wall) so the eye stands clear of every Collider: the tour and snapshots now shift the eye out by itself, but the view is not the one you wrote. Poses more than 3 m above the ground are not checked (colliders are vertical extrusions).";
 pub(crate) const HINT_0709: &str = "Only the fires nearest the camera get flames, embers and smoke: 8 at effects quality high, 4 at medium, 2 at low (governor knob `effects`, `we run` -> `scene.weather {fires, fires_drawn, quality}`); the others keep their light. Spawn fewer `Fire`s at once (despawn or hide the far ones with `Visibility::Hidden`), or start the device higher with `tune_quality(|p, _| { p.start_effects(FogQuality::High); })` if its GPU budget allows.";
+pub(crate) const HINT_0710: &str = "Use one of `known` (the animation names in the .glb), or add the clip when building the model: `we-cluster character body.gltf --clips library.glb --keep Idle_Loop,Walk_Loop,<clip> -o web/assets/hero.glb`. The character keeps its other clips; a missing locomotion clip leaves it in the rest pose for that state.";
+pub(crate) const HINT_0711: &str = "`Character` needs a .glb with a skin and at least one animation whose joints sit under one root node. Build it with `we-cluster character <skinned body.gltf> --clips <animation library.glb> --keep Idle_Loop,Walk_Loop,Jog_Fwd_Loop,Jump_Loop -o web/assets/hero.glb` (a mesh without a skin or a library without the body's joint names fails there with \"skeleton mismatch\").";
+pub(crate) const HINT_0712: &str = "Turn the feature on in the game's Cargo.toml: `we = { path = \"..\", features = [\"character\"] }` (Bevy's glTF loader and animation graph: +0.32 MB brotli of wasm, docs/decisions/0033-character.md). Without it `ThirdPerson` still works and shows a capsule.";
 pub(crate) const HINT_0708: &str = "Edit the profile with its helpers (`keep_last`, `min_fog`, `drop_knob`, `start_at`): they keep every rung degrading its knob. A hand-written `p.ladder` must lower one knob per rung, each rung below the previous value of that knob and inside `p.knobs` ranges; `detail` names the first bad rung.";
 
 /// Sends a non-fatal warning to the page report (`we run` lists it in `errors[]` with its code; the run goes on).

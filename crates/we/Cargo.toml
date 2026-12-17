@@ -19,6 +19,12 @@ gltf = ["bevy/bevy_gltf", "bevy/bevy_mikktspace"]
 # synthesized. Costs a separate Bevy build (feature set changes) and wasm size (see docs/decisions/0014-facade-fixes.md).
 audio = ["bevy/bevy_audio"]
 
+# Animated skinned characters (`Character`): Bevy's glTF loader + animation graph. The model comes from
+# `we-cluster character` (tangents precomputed: no mikktspace; textures as .wetex: no image decoding in the glTF).
+# Costs wasm size and a separate Bevy build (docs/decisions/0033-character.md). Off: `Character` reports WE-0712;
+# `ThirdPerson` (controller + orbit camera, capsule body) works without it.
+character = ["bevy/bevy_gltf", "bevy/bevy_animation", "bevy/gltf_animation"]
+
 [dependencies]
 # Feature set: [workspace.dependencies] in the root Cargo.toml (one set for all crates -> one Bevy build).
 bevy = { workspace = true }

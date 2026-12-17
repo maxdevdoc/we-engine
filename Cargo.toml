@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["spikes/bevy-web", "spikes/cluster-forest", "spikes/governor-demo", "spikes/night-light", "spikes/physics", "spikes/reflect", "spikes/ocean", "spikes/weather", "crates/we-cli", "crates/we-mcp", "crates/we-cluster", "crates/we-clusters-bevy", "crates/we-snapshot", "crates/we-compat", "crates/we-quality", "crates/we-light", "crates/we-physics", "crates/we-probes", "crates/we", "crates/we-doc-examples", "examples/walker-template"]
+members = ["spikes/bevy-web", "spikes/cluster-forest", "spikes/governor-demo", "spikes/night-light", "spikes/physics", "spikes/reflect", "spikes/ocean", "spikes/weather", "spikes/character", "crates/we-cli", "crates/we-mcp", "crates/we-cluster", "crates/we-clusters-bevy", "crates/we-snapshot", "crates/we-compat", "crates/we-quality", "crates/we-light", "crates/we-physics", "crates/we-probes", "crates/we", "crates/we-doc-examples", "examples/walker-template"]
 
 # ONE Bevy feature set for every crate (docs/decisions/0010-release-build.md). Cargo builds Bevy once per distinct
 # feature set, and with per-crate lists every `-p` combination (we, cluster-forest, governor-demo, tests...) was a

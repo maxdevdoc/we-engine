@@ -25,6 +25,7 @@
 
 pub use bevy;
 
+mod character;
 mod config;
 mod cpu;
 mod error;
@@ -37,12 +38,14 @@ mod report;
 mod snapshot;
 #[cfg(feature = "audio")]
 mod sound;
+mod third_person;
 mod walker;
 mod water;
 mod weather;
 mod web;
 mod world;
 
+pub use character::Character;
 pub use config::{Profile, RunConfig};
 pub use error::WeError;
 pub use cpu::CpuFrame;
@@ -50,6 +53,7 @@ pub use report::{SceneReady, SceneReport};
 pub use snapshot::{Pose, PoseCatalog, TourState};
 #[cfg(feature = "audio")]
 pub use sound::{SoundKind, Sounds, Synth};
+pub use third_person::ThirdPerson;
 pub use walker::{Flashlight, WalkInput, Walker, WalkerCamera};
 pub use water::Water;
 pub use ocean::{Ocean, OceanWaves, Sky};
@@ -67,6 +71,8 @@ pub mod advanced {
     pub use we_quality::{DeviceProfile, FogQuality, Knob, ShadowFilter, Step};
     pub use we_quality::physics::{PhysicsKnobs, PhysicsProfile};
     pub use crate::WeSet;
+    pub use crate::character::{locomotion_mix, state_weights};
+    pub use crate::third_person::PlayerBody;
     pub use we_physics::{Deform, Ground, Motion, Physics, PhysicsClock, PhysicsFocus, PhysicsGovernorRes, PhysicsPlugin, PhysicsSet, PhysicsStats, PhysicsSystems};
     pub use we_physics::rapier3d;
     pub use we_physics::xpbd::{SoftBody, SoftKind};
@@ -251,7 +257,7 @@ impl PluginGroup for WePlugins {
     }
 }
 
-/// Facade system sets in `Update`. `Player`: heightfield, input, poses/tour, walker movement — order camera
+/// Facade system sets in `Update`. `Player`: heightfield, input, poses/tour, walker movement, third-person body and camera — order camera
 /// scripts `.after(WeSet::Player)`; physics (`we::advanced::PhysicsSet`) runs after it.
 #[derive(bevy::ecs::schedule::SystemSet, Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum WeSet {
@@ -293,11 +299,12 @@ impl Plugin for WeRuntimePlugin {
             .init_resource::<SceneReady>()
             .init_resource::<report::Probe>()
             .init_resource::<report::StreamProbe>()
+            .init_resource::<report::ExtraLoads>()
             .add_systems(Startup, (report::startup, report::configure_streaming, light_clustering))
             .configure_sets(Update, WeSet::Player.after(we_quality::plugin::QualitySystems::Apply))
             .add_systems(
                 Update,
-                (world::build_heightfield, report::track_ready, walker::spawn_walker_parts, walker::start_walker_camera, walker::read_input, snapshot::drive_pose, walker::walk)
+                (world::build_heightfield, report::track_ready, walker::spawn_walker_parts, third_person::init, walker::start_walker_camera, walker::read_input, snapshot::drive_pose, walker::walk, third_person::drive)
                     .chain()
                     .in_set(WeSet::Player),
             )
@@ -323,6 +330,7 @@ impl Plugin for WeRuntimePlugin {
             .add_systems(Update, physics::bridge.in_set(we_physics::PhysicsSet::Sync).before(we_physics::PhysicsSystems::First))
             .add_systems(Update, physics::forward_errors.after(we_physics::PhysicsSet::Writeback).before(report::probe));
         snapshot::build(app);
+        character::build(app);
         cpu::build(app);
         #[cfg(feature = "audio")]
         sound::build(app);
