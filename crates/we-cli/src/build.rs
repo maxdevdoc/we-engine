@@ -21,6 +21,9 @@ pub const WASM_BR_BUDGET: u64 = 6_000_000;
 /// features rustc emits for wasm32 enabled. `--converge` was −0.2 % for several times the time: off.
 pub const WASM_OPT_ARGS: &[&str] = &[
     "-Oz",
+    // the first 1024 bytes of memory are never addressed (Rust puts the stack below the data, growing down from
+    // 1 MB): lets wasm-opt fold small constant offsets into loads/stores, -20 KB brotli (ADR 0029)
+    "--low-memory-unused",
     "--strip-debug",
     "--strip-producers",
     "--enable-bulk-memory",

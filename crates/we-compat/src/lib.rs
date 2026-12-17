@@ -101,14 +101,18 @@ pub fn install_webgpu_hook() -> bool {
     HOOK_INSTALLED.load(Relaxed)
 }
 
+pub mod lut;
+
 /// Bevy plugin: installs the WebGPU WGSL compat pass. Add it before `DefaultPlugins`
 /// (the hook must be in place before the first pipeline is compiled).
 #[derive(Default)]
 pub struct WeCompatPlugin;
 
 impl bevy_app::Plugin for WeCompatPlugin {
-    fn build(&self, _app: &mut bevy_app::App) {
+    fn build(&self, app: &mut bevy_app::App) {
         install_webgpu_hook();
+        // the one tonemapping LUT (the workspace Bevy has `tonemapping_luts` off, ADR 0029)
+        app.add_plugins(lut::TonyLutPlugin);
     }
 }
 

@@ -165,8 +165,8 @@ pub(crate) fn spawn_walker_parts(
             let win = windows.iter().next().map(|w| Vec2::new(w.width(), w.height())).unwrap_or(Vec2::new(640.0, 360.0));
             let aspect = cfg.size.x as f32 / cfg.size.y.max(1) as f32;
             let fit = if win.x / win.y.max(1.0) > aspect { Vec2::new(win.y * aspect, win.y) } else { Vec2::new(win.x, win.x / aspect) };
-            commands.spawn((Camera2d, Camera { order: 1001, ..default() }, bevy::core_pipeline::tonemapping::Tonemapping::None, Msaa::Off));
-            commands.spawn(Sprite { image: h, custom_size: Some(fit), ..default() });
+            let preview = we_quality::blit::BlitPresent { image: h, src: None, dst: fit / win.max(Vec2::ONE), enabled: true };
+            commands.spawn((Camera2d, Camera { order: 1001, ..default() }, bevy::core_pipeline::tonemapping::Tonemapping::None, Msaa::Off, preview));
         } else {
             commands.entity(cam).insert(ScaledCamera);
         }

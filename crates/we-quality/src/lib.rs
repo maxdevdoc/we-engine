@@ -20,6 +20,8 @@ pub mod report;
 pub mod stats;
 
 #[cfg(feature = "bevy")]
+pub mod blit;
+#[cfg(feature = "bevy")]
 pub mod gpu_timing;
 #[cfg(feature = "bevy")]
 pub mod plugin;

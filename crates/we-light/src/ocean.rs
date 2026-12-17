@@ -492,61 +492,36 @@ impl Default for OceanUniform {
     }
 }
 
-/// Ocean surface material (vertex Gerstner displacement + sea shading).
+/// Which of the three draws of `ocean.wesl` a material is.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Default)]
+pub enum OceanKind {
+    /// The sea surface (vertex Gerstner displacement + sea shading).
+    #[default]
+    Surface,
+    /// The sky dome (same parameters as the sea so reflection and sky agree).
+    Sky,
+    /// Spray billboards over the crests (alpha blended).
+    Spray,
+}
+
+impl From<&OceanMaterial> for OceanKind {
+    fn from(m: &OceanMaterial) -> Self {
+        m.kind
+    }
+}
+
+/// The material of the sea surface, the sky dome and the spray: one shader, one set of parameters, the entry
+/// points chosen by [`OceanKind`]. One material type instead of three: every `MaterialPlugin<M>` costs about
+/// 200 KB of wasm before wasm-opt (ADR 0029).
 #[derive(Asset, AsBindGroup, TypePath, Clone, Debug)]
+#[bind_group_data(OceanKind)]
 pub struct OceanMaterial {
     #[uniform(0)]
     pub params: OceanUniform,
     #[texture(1)]
     #[sampler(2)]
     pub noise: Handle<Image>,
-}
-
-/// Sky dome material (same parameters as the ocean so reflection and sky agree).
-#[derive(Asset, AsBindGroup, TypePath, Clone, Debug)]
-pub struct SkyMaterial {
-    #[uniform(0)]
-    pub params: OceanUniform,
-    #[texture(1)]
-    #[sampler(2)]
-    pub noise: Handle<Image>,
-}
-
-/// Spray billboards over the crests (alpha blended).
-#[derive(Asset, AsBindGroup, TypePath, Clone, Debug)]
-pub struct SprayMaterial {
-    #[uniform(0)]
-    pub params: OceanUniform,
-    #[texture(1)]
-    #[sampler(2)]
-    pub noise: Handle<Image>,
-}
-
-impl Material for SprayMaterial {
-    fn vertex_shader() -> ShaderRef {
-        SHADER.into()
-    }
-    fn fragment_shader() -> ShaderRef {
-        SHADER.into()
-    }
-    fn alpha_mode(&self) -> AlphaMode {
-        AlphaMode::Blend
-    }
-    fn enable_prepass() -> bool {
-        false
-    }
-    fn enable_shadows() -> bool {
-        false
-    }
-    fn specialize(
-        _p: &MaterialPipeline,
-        descriptor: &mut RenderPipelineDescriptor,
-        _layout: &MeshVertexBufferLayoutRef,
-        _key: MaterialPipelineKey<Self>,
-    ) -> Result<(), SpecializedMeshPipelineError> {
-        set_entries(descriptor, "spray_vertex", "spray_fragment");
-        Ok(())
-    }
+    pub kind: OceanKind,
 }
 
 /// The spray billboards of an [`Ocean`] (child entity).
@@ -570,29 +545,8 @@ impl Material for OceanMaterial {
     fn fragment_shader() -> ShaderRef {
         SHADER.into()
     }
-    fn enable_prepass() -> bool {
-        false
-    }
-    fn enable_shadows() -> bool {
-        false
-    }
-    fn specialize(
-        _p: &MaterialPipeline,
-        descriptor: &mut RenderPipelineDescriptor,
-        _layout: &MeshVertexBufferLayoutRef,
-        _key: MaterialPipelineKey<Self>,
-    ) -> Result<(), SpecializedMeshPipelineError> {
-        set_entries(descriptor, "ocean_vertex", "ocean_fragment");
-        Ok(())
-    }
-}
-
-impl Material for SkyMaterial {
-    fn vertex_shader() -> ShaderRef {
-        SHADER.into()
-    }
-    fn fragment_shader() -> ShaderRef {
-        SHADER.into()
+    fn alpha_mode(&self) -> AlphaMode {
+        if self.kind == OceanKind::Spray { AlphaMode::Blend } else { AlphaMode::Opaque }
     }
     fn enable_prepass() -> bool {
         false
@@ -604,9 +558,13 @@ impl Material for SkyMaterial {
         _p: &MaterialPipeline,
         descriptor: &mut RenderPipelineDescriptor,
         _layout: &MeshVertexBufferLayoutRef,
-        _key: MaterialPipelineKey<Self>,
+        key: MaterialPipelineKey<Self>,
     ) -> Result<(), SpecializedMeshPipelineError> {
-        set_entries(descriptor, "sky_vertex", "sky_fragment");
+        match key.bind_group_data {
+            OceanKind::Surface => set_entries(descriptor, "ocean_vertex", "ocean_fragment"),
+            OceanKind::Sky => set_entries(descriptor, "sky_vertex", "sky_fragment"),
+            OceanKind::Spray => set_entries(descriptor, "spray_vertex", "spray_fragment"),
+        }
         Ok(())
     }
 }
@@ -641,7 +599,7 @@ pub struct OceanPlugin;
 impl Plugin for OceanPlugin {
     fn build(&self, app: &mut App) {
         embedded_asset!(app, "ocean.wesl");
-        app.add_plugins((MaterialPlugin::<OceanMaterial>::default(), MaterialPlugin::<SkyMaterial>::default(), MaterialPlugin::<SprayMaterial>::default()))
+        app.add_plugins(MaterialPlugin::<OceanMaterial>::default())
             .init_resource::<OceanQuality>()
             .init_resource::<OceanStats>()
             .register_type::<Ocean>()
@@ -672,7 +630,6 @@ fn build_ocean(
     mut images: ResMut<Assets<Image>>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut mats: ResMut<Assets<OceanMaterial>>,
-    mut spray_mats: ResMut<Assets<SprayMaterial>>,
     sprays: Query<(Entity, &ChildOf), With<OceanSpray>>,
     mut stats: ResMut<OceanStats>,
     mut made: Local<Option<Handle<Image>>>,
@@ -686,7 +643,7 @@ fn build_ocean(
         stats.vertices = (q.segments * q.rings + 1) as u32;
         stats.triangles = q.segments * (2 * q.rings - 1);
         stats.quality = q.name().into();
-        let mat = mats.add(OceanMaterial { params: OceanUniform::default(), noise: tex });
+        let mat = mats.add(OceanMaterial { params: OceanUniform::default(), noise: tex, kind: OceanKind::Surface });
         commands.entity(e).insert((
             Mesh3d(meshes.add(mesh)),
             MeshMaterial3d(mat),
@@ -704,7 +661,7 @@ fn build_ocean(
             let tex = noise_handle(&mut commands, &noise, &mut images, &mut made);
             commands.spawn((
                 Mesh3d(meshes.add(spray_quads(q.spray * q.spray))),
-                MeshMaterial3d(spray_mats.add(SprayMaterial { params: OceanUniform::default(), noise: tex })),
+                MeshMaterial3d(mats.add(OceanMaterial { params: OceanUniform::default(), noise: tex, kind: OceanKind::Spray })),
                 Transform::default(),
                 Visibility::default(),
                 NoFrustumCulling,
@@ -738,12 +695,12 @@ fn build_sky(
     noise: Option<Res<OceanNoise>>,
     mut images: ResMut<Assets<Image>>,
     mut meshes: ResMut<Assets<Mesh>>,
-    mut mats: ResMut<Assets<SkyMaterial>>,
+    mut mats: ResMut<Assets<OceanMaterial>>,
     mut made: Local<Option<Handle<Image>>>,
 ) {
     for e in &skies {
         let tex = noise_handle(&mut commands, &noise, &mut images, &mut made);
-        let mat = mats.add(SkyMaterial { params: OceanUniform::default(), noise: tex });
+        let mat = mats.add(OceanMaterial { params: OceanUniform::default(), noise: tex, kind: OceanKind::Sky });
         commands.entity(e).insert((
             Mesh3d(meshes.add(sky_cube())),
             MeshMaterial3d(mat),
@@ -816,12 +773,10 @@ fn update_params(
     q: Res<OceanQuality>,
     skies: Query<&Sky>,
     oceans: Query<(&Ocean, &GlobalTransform, &MeshMaterial3d<OceanMaterial>)>,
-    sky_mats_q: Query<&MeshMaterial3d<SkyMaterial>>,
-    spray_q: Query<&MeshMaterial3d<SprayMaterial>>,
-    mut spray_mats: ResMut<Assets<SprayMaterial>>,
+    // the sky dome and the spray take the first ocean's parameters
+    others: Query<&MeshMaterial3d<OceanMaterial>, Without<Ocean>>,
     lights: Query<(&DirectionalLight, &GlobalTransform)>,
-    mut ocean_mats: ResMut<Assets<OceanMaterial>>,
-    mut sky_mats: ResMut<Assets<SkyMaterial>>,
+    mut mats: ResMut<Assets<OceanMaterial>>,
     mut stats: ResMut<OceanStats>,
 ) {
     let default_sky = Sky::default();
@@ -834,24 +789,17 @@ fn update_params(
         stats.detail = u.counts.y;
         stats.amplitude = o.waves(MAX_WAVES).iter().take(q.waves as usize).map(|w| w.amplitude).sum();
     }
-    for m in &spray_q {
-        if spray_mats.get(&m.0).is_some_and(|mat| mat.params != u)
-            && let Some(mut mat) = spray_mats.get_mut(&m.0)
+    for m in &others {
+        if mats.get(&m.0).is_some_and(|mat| mat.params != u)
+            && let Some(mut mat) = mats.get_mut(&m.0)
         {
             mat.params = u;
         }
     }
     for (o, g, m) in &oceans {
         let u = make_uniform(sky, Some((o, g.translation().y)), light, &q);
-        if ocean_mats.get(&m.0).is_some_and(|mat| mat.params != u)
-            && let Some(mut mat) = ocean_mats.get_mut(&m.0)
-        {
-            mat.params = u;
-        }
-    }
-    for m in &sky_mats_q {
-        if sky_mats.get(&m.0).is_some_and(|mat| mat.params != u)
-            && let Some(mut mat) = sky_mats.get_mut(&m.0)
+        if mats.get(&m.0).is_some_and(|mat| mat.params != u)
+            && let Some(mut mat) = mats.get_mut(&m.0)
         {
             mat.params = u;
         }

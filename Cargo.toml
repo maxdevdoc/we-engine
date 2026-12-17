@@ -13,10 +13,10 @@ bevy = { version = "=0.20.1", default-features = false, features = [
   "std", "async_executor", "bevy_asset", "bevy_log",
   "bevy_render", "bevy_core_pipeline", "bevy_pbr", "bevy_light", "bevy_camera", "bevy_color",
   "bevy_image", "bevy_mesh", "bevy_shader", "bevy_material", "bevy_window", "bevy_winit",
-  # we-quality's resolution upscale pass (Camera2d + Sprite)
-  "bevy_sprite", "bevy_sprite_render",
-  # default Tonemapping (TonyMcMapface) needs its LUT (KTX2 + zstd); png: impostor atlases, icons
-  "tonemapping_luts", "ktx2", "zstd_rust", "png",
+  # the default Tonemapping (TonyMcMapface) LUT is KTX2 + zstd and comes from we-compat (lut.rs), not from the
+  # `tonemapping_luts` feature: that one also embeds two LUTs nobody uses, 327 KB of brotli (ADR 0029);
+  # png: impostor atlases, icons
+  "ktx2", "zstd_rust", "png",
   # we-light: flashlight cookie; bloom for night scenes (night-light, Bloom on the camera)
   "pbr_light_textures", "bevy_post_process",
   "web", "webgpu", "touch", "mouse", "keyboard",

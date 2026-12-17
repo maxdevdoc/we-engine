@@ -223,7 +223,13 @@ impl PluginGroup for WePlugins {
                         }),
                         ..default()
                     })
-                    .set(AssetPlugin { file_path: assets, meta_check: bevy::asset::AssetMetaCheck::Never, ..default() }),
+                    .set(AssetPlugin { file_path: assets, meta_check: bevy::asset::AssetMetaCheck::Never, ..default() })
+                    // Bevy logs an error per tonemapping pipeline when its `tonemapping_luts` feature is off; the LUT
+                    // comes from we-compat instead (ADR 0029), so that message is false here
+                    .set(bevy::log::LogPlugin {
+                        filter: format!("{},bevy_core_pipeline::tonemapping=off", bevy::log::DEFAULT_FILTER),
+                        ..default()
+                    }),
             )
             .add(we_clusters_bevy::WeClustersPlugin)
             .add(quality);

@@ -5,7 +5,7 @@
 //! * `taa_resolve` (Core3d of the scaled camera, after its post-processing): current frame + reprojected
 //!   history (camera motion from depth: the world is static; moving objects are kept honest by the
 //!   variance-clip neighbourhood clamp) → new history at the output size;
-//! * `taa_present` (Core2d of the upscale camera, instead of its bilinear sprite): history → that camera's
+//! * `taa_present` (Core2d of the upscale camera, instead of its bilinear blit): history → that camera's
 //!   main texture (Bevy's output blit then takes it to the window or the snapshot image), sharpened inside the
 //!   local min/max.
 //!
@@ -13,7 +13,7 @@
 //! while TAA is on (the jitter does the anti-aliasing). Shader: `taa.wgsl` (sources cited there; no
 //! third-party code).
 
-use crate::plugin::{QualityKnobs, ScaledCamera, ScaledTarget, UpscaleCamera, UpscaleSprite};
+use crate::plugin::{QualityKnobs, ScaledCamera, ScaledTarget, UpscaleCamera};
 use crate::profile::Upscale;
 use bevy::camera::Camera3dDepthTextureUsage;
 use bevy::core_pipeline::{Core2d, Core2dSystems, Core3d, Core3dSystems};
@@ -83,7 +83,7 @@ pub struct TaaCamera {
     pub generation: u32,
 }
 
-/// On the upscale 2D camera while `upscale = taa`: it presents the history instead of drawing the sprite.
+/// On the upscale 2D camera while `upscale = taa`: it presents the history instead of the bilinear blit.
 #[derive(Component, Clone, Copy, Debug)]
 pub struct TaaPresent;
 
@@ -113,7 +113,7 @@ pub(crate) fn jitter_offset(frame: u32) -> Vec2 {
     Vec2::new(halton(i, 2) - 0.5, halton(i, 3) - 0.5)
 }
 
-/// Switches the scaled/upscale cameras between the bilinear sprite (`off`) and TAA, and advances the jitter.
+/// Switches the scaled/upscale cameras between the bilinear blit (`off`) and TAA, and advances the jitter.
 #[allow(clippy::type_complexity)]
 pub(crate) fn apply_upscale(
     mut commands: Commands,
@@ -125,7 +125,7 @@ pub(crate) fn apply_upscale(
     windows: Query<&Window, With<PrimaryWindow>>,
     mut cams: Query<(Entity, &mut Msaa, &mut Camera3d, Option<&mut TaaCamera>), With<ScaledCamera>>,
     mut outs: Query<(Entity, Has<TaaPresent>), (With<UpscaleCamera>, Without<ScaledCamera>)>,
-    mut sprites: Query<&mut Visibility, With<UpscaleSprite>>,
+    mut blits: Query<&mut crate::blit::BlitPresent, With<UpscaleCamera>>,
     mut frame: Local<u32>,
     mut last: Local<(Upscale, f32, u32)>,
 ) {
@@ -187,10 +187,9 @@ pub(crate) fn apply_upscale(
             commands.entity(e).remove::<TaaPresent>();
         }
     }
-    let vis = if taa { Visibility::Hidden } else { Visibility::Inherited };
-    for mut v in &mut sprites {
-        if *v != vis {
-            *v = vis;
+    for mut b in &mut blits {
+        if b.enabled == taa {
+            b.enabled = !taa;
         }
     }
     let _ = generation;
