@@ -39,7 +39,7 @@ agents changing the engine (crates/, spikes/, docs/, tools/).
 ## Decisions, docs, errors
 - **ADRs** live in `docs/decisions/NNNN-topic.md`. Take the next free number: `ls docs/decisions` on `main`
   **and** check open branches (`git branch -a`, other worktrees) for a number already taken; rename on merge
-  if two branches collide (0016 -> 0020 happened). The next one is **0031**.
+  if two branches collide (0016 -> 0020 happened). The next one is **0032**.
 - **Error codes**: a new failure gets a `WE-xxxx` code in `crates/we-cli/src/errors.rs` (REGISTRY) **and** a row
   in `docs/errors.md` (a test checks they match). Never reuse a retired code.
 - **Docs for models**: after editing `llms.txt`, `docs/agent-guide.md`, `docs/errors.md`, `docs/formats/*.md` or

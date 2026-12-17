@@ -595,8 +595,8 @@ Private fields are omitted (build such structs with their constructors or `..def
 ```rust
 // crates/we/src/config.rs
 /// Device profile the quality governor and budgets target (`crates/we-quality/profiles/*.ron`).
-/// `Auto`: `?profile=<id>` if given, else `iphone-15` on iPhone/iPad user agents, `android-mid` on Android,
-/// `mac-m1` otherwise.
+/// `Auto`: `?profile=<id>` if given; else on an iPhone the profile for its screen ([`Profile::iphone_for_screen`]:
+/// Safari's user agent names no model), `iphone-15` on an iPad, `android-mid` on Android, `mac-m1` otherwise.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub enum Profile {
     Auto,
@@ -612,8 +612,18 @@ pub enum Profile {
 impl Profile {
     /// Profile id as used by `we budget --profile` and `?profile=`.
     pub fn id(&self) -> String;
-    /// `?profile=` wins, then the user agent.
-    pub fn detect(query: &str, ua: &str) -> Profile;
+    /// `?profile=` wins, then the user agent (and, on an iPhone, the screen).
+    pub fn detect(query: &str, ua: &str, screen: Option<Screen>) -> Profile;
+    /// The iPhone profile for a screen. All an iPhone page can tell about its model is the screen: the user agent
+    /// is the same on every iPhone and the WebGPU adapter says only "apple".
+    /// - pixel ratio 2 (the LCD phones: XR, 11, SE) and the 3x screens of the A11-A13 phones (X/XS/11 Pro 1125x2436, XS Max/11 Pro Max 1242x2688, 8 Plus 1080x1920 / 1242x2208)
+    ///   -> `iphone-11`;
+    /// - 1170x2532 (16e, and the 12/13/14) -> `iphone-16e`;
+    /// - anything else (15, 16, 17, Pro, Plus, Max, future) -> `iphone-15`.
+    ///
+    /// A wrong guess costs quality or a few seconds of governor descent, not correctness (ADR 0031: an iPhone 11 on
+    /// `iphone-15` loaded in 12.2 s instead of 4.7 s).
+    pub fn iphone_for_screen(s: Screen) -> Profile;
 }
 
 // crates/we/src/config.rs

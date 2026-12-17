@@ -6,8 +6,8 @@ use bevy::prelude::*;
 use we_quality::DeviceProfile;
 
 /// Device profile the quality governor and budgets target (`crates/we-quality/profiles/*.ron`).
-/// `Auto`: `?profile=<id>` if given, else `iphone-15` on iPhone/iPad user agents, `android-mid` on Android,
-/// `mac-m1` otherwise.
+/// `Auto`: `?profile=<id>` if given; else on an iPhone the profile for its screen ([`Profile::iphone_for_screen`]:
+/// Safari's user agent names no model), `iphone-15` on an iPad, `android-mid` on Android, `mac-m1` otherwise.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub enum Profile {
     #[default]
@@ -26,7 +26,7 @@ impl Profile {
     /// Profile id as used by `we budget --profile` and `?profile=`.
     pub fn id(&self) -> String {
         match self {
-            Profile::Auto => Profile::detect(&web::query(), &web::user_agent()).id(),
+            Profile::Auto => Profile::detect(&web::query(), &web::user_agent(), Screen::from_page(&web::screen_info())).id(),
             Profile::IPhone15 => "iphone-15".into(),
             Profile::IPhone11 => "iphone-11".into(),
             Profile::IPhone16e => "iphone-16e".into(),
@@ -37,12 +37,14 @@ impl Profile {
         }
     }
 
-    /// `?profile=` wins, then the user agent.
-    pub fn detect(query: &str, ua: &str) -> Profile {
+    /// `?profile=` wins, then the user agent (and, on an iPhone, the screen).
+    pub fn detect(query: &str, ua: &str, screen: Option<Screen>) -> Profile {
         if let Some(p) = web::query_get(query, "profile") {
             return Profile::Custom(p);
         }
-        if ua.contains("iPhone") || ua.contains("iPad") {
+        if ua.contains("iPhone") {
+            screen.map_or(Profile::IPhone15, Profile::iphone_for_screen)
+        } else if ua.contains("iPad") {
             Profile::IPhone15
         } else if ua.contains("Android") {
             Profile::AndroidMid
@@ -51,9 +53,53 @@ impl Profile {
         }
     }
 
+    /// The iPhone profile for a screen. All an iPhone page can tell about its model is the screen: the user agent
+    /// is the same on every iPhone and the WebGPU adapter says only "apple".
+    /// - pixel ratio 2 (the LCD phones: XR, 11, SE) and the 3x screens of the A11-A13 phones (X/XS/11 Pro 1125x2436, XS Max/11 Pro Max 1242x2688, 8 Plus 1080x1920 / 1242x2208)
+    ///   -> `iphone-11`;
+    /// - 1170x2532 (16e, and the 12/13/14) -> `iphone-16e`;
+    /// - anything else (15, 16, 17, Pro, Plus, Max, future) -> `iphone-15`.
+    ///
+    /// A wrong guess costs quality or a few seconds of governor descent, not correctness (ADR 0031: an iPhone 11 on
+    /// `iphone-15` loaded in 12.2 s instead of 4.7 s).
+    pub fn iphone_for_screen(s: Screen) -> Profile {
+        let (w, h) = s.physical();
+        if s.dpr < 2.5 || matches!((w, h), (1125, 2436) | (1242, 2688) | (1080, 1920) | (1242, 2208)) {
+            Profile::IPhone11
+        } else if (w, h) == (1170, 2532) {
+            Profile::IPhone16e
+        } else {
+            Profile::IPhone15
+        }
+    }
+
     pub(crate) fn load(&self) -> Result<DeviceProfile, WeError> {
         let id = self.id();
         DeviceProfile::load(&id).map_err(|e| WeError::UnknownProfile { id, detail: e })
+    }
+}
+
+/// The device's screen as the page sees it: CSS pixels and the device pixel ratio.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Screen {
+    pub width: f32,
+    pub height: f32,
+    pub dpr: f32,
+}
+
+impl Screen {
+    /// From `web::screen_info()` (`[width, height, dpr]`; empty natively).
+    pub(crate) fn from_page(v: &[f32]) -> Option<Screen> {
+        match v {
+            [w, h, d] if *w > 0.0 && *h > 0.0 && *d > 0.0 => Some(Screen { width: *w, height: *h, dpr: *d }),
+            _ => None,
+        }
+    }
+
+    /// Physical pixels, portrait (short side first).
+    pub fn physical(&self) -> (u32, u32) {
+        let (a, b) = ((self.width * self.dpr).round() as u32, (self.height * self.dpr).round() as u32);
+        (a.min(b), a.max(b))
     }
 }
 
@@ -167,9 +213,28 @@ mod tests {
 
     #[test]
     fn profile_detect() {
-        assert_eq!(Profile::detect("", "Mozilla (iPhone; CPU iPhone OS 26_0)").id(), "iphone-15");
-        assert_eq!(Profile::detect("", "Mozilla (Macintosh)").id(), "mac-m1");
-        assert_eq!(Profile::detect("?profile=iphone-11", "iPhone").id(), "iphone-11");
+        let iphone = "Mozilla (iPhone; CPU iPhone OS 26_0)";
+        let s = |w: f32, h: f32, dpr: f32| Some(Screen { width: w, height: h, dpr });
+        assert_eq!(Profile::detect("", iphone, None).id(), "iphone-15");
+        // measured phones: iPhone 11 (414x896 @2) and iPhone 16e (390x844 @3), also in landscape
+        assert_eq!(Profile::detect("", iphone, s(414.0, 896.0, 2.0)).id(), "iphone-11");
+        assert_eq!(Profile::detect("", iphone, s(896.0, 414.0, 2.0)).id(), "iphone-11");
+        assert_eq!(Profile::detect("", iphone, s(390.0, 844.0, 3.0)).id(), "iphone-16e");
+        // iPhone 15/16 (393x852 @3), 16 Pro Max (440x956 @3), an unknown future screen
+        assert_eq!(Profile::detect("", iphone, s(393.0, 852.0, 3.0)).id(), "iphone-15");
+        assert_eq!(Profile::detect("", iphone, s(440.0, 956.0, 3.0)).id(), "iphone-15");
+        assert_eq!(Profile::detect("", iphone, s(500.0, 1000.0, 3.0)).id(), "iphone-15");
+        // A13 and older with 3x screens: 11 Pro (375x812), 11 Pro Max (414x896 @3); SE (375x667 @2)
+        assert_eq!(Profile::detect("", iphone, s(375.0, 812.0, 3.0)).id(), "iphone-11");
+        assert_eq!(Profile::detect("", iphone, s(414.0, 896.0, 3.0)).id(), "iphone-11");
+        assert_eq!(Profile::detect("", iphone, s(375.0, 667.0, 2.0)).id(), "iphone-11");
+        // the screen never overrides an explicit choice or a non-iPhone
+        assert_eq!(Profile::detect("?profile=iphone-15", iphone, s(414.0, 896.0, 2.0)).id(), "iphone-15");
+        assert_eq!(Profile::detect("", "Mozilla (iPad)", s(414.0, 896.0, 2.0)).id(), "iphone-15");
+        assert_eq!(Profile::detect("", "Mozilla (Macintosh)", s(414.0, 896.0, 2.0)).id(), "mac-m1");
+        assert_eq!(Screen::from_page(&[]), None);
+        assert_eq!(Profile::detect("", "Mozilla (Macintosh)", None).id(), "mac-m1");
+        assert_eq!(Profile::detect("?profile=iphone-11", "iPhone", None).id(), "iphone-11");
         assert!(Profile::Custom("nope".into()).load().is_err());
         assert!(Profile::IPhone15.load().is_ok());
     }

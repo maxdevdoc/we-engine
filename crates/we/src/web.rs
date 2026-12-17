@@ -277,6 +277,8 @@ try { performance.setResourceTimingBufferSize(20000); } catch (e) {}
 export function net_bytes() { let b = 0, n = 0; for (const e of performance.getEntriesByType('resource')) { b += e.encodedBodySize || e.transferSize || 0; n++; } return new Float64Array([b, n]); }
 export function query() { return location.search; }
 export function user_agent() { return navigator.userAgent; }
+// the device's screen in CSS pixels and its pixel ratio (profile detection: an iPhone's user agent names no model)
+export function screen_info() { return new Float32Array([screen.width || 0, screen.height || 0, devicePixelRatio || 1]); }
 export function hud(text) { hudSet(text); }
 export function stage_json(name, json) { let x = {}; try { x = JSON.parse(json); } catch (e) { x = { raw: String(json) }; }
   if (name === 'main') x.wasm = wasmTiming(); // wasm downloaded + compiled + instantiated: Rust code runs
@@ -326,6 +328,7 @@ export function post_snapshot(pose, run, meta, bytes) {
         pub fn net_bytes() -> Vec<f64>;
         pub fn query() -> String;
         pub fn user_agent() -> String;
+        pub fn screen_info() -> Vec<f32>;
         pub fn hud(text: &str);
         #[wasm_bindgen(js_name = stage_json)]
         pub fn stage(name: &str, json: &str);
@@ -385,6 +388,9 @@ mod imp {
             i += 1;
         }
         parts.join("&")
+    }
+    pub fn screen_info() -> Vec<f32> {
+        Vec::new()
     }
     pub fn user_agent() -> String {
         format!("native/{}", std::env::consts::OS)
