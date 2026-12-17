@@ -8,6 +8,8 @@ description = "Browser compatibility passes for we: WGSL fixes for WebKit (WE-00
 
 [dependencies]
 bevy_app = { version = "=0.20.1", default-features = false, features = ["std"] }
+# TonemappingLuts with the one LUT the engine uses (src/lut.rs)
+bevy = { workspace = true }
 tracing = { version = "0.1", default-features = false }
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]

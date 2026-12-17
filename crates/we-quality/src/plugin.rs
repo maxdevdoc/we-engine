@@ -5,7 +5,7 @@
 //! commands.spawn((Camera3d::default(), GovernedCamera, ScaledCamera)); // MSAA + resolution scale governed
 //! ```
 //! Knobs applied by the plugin: `resolution_scale` (cameras with [`ScaledCamera`] render into a scaled image,
-//! upscaled to the window by a sprite pass), `msaa` ([`GovernedCamera`]), `shadow_map_size`
+//! upscaled to the window by a blit pass), `msaa` ([`GovernedCamera`]), `shadow_map_size`
 //! (`DirectionalLightShadowMap`), `shadow_cascades` (every directional light's `CascadeShadowConfig`),
 //! `cluster_lod_px` ([`ClusterLodThreshold`], read by the cluster runtime), `point_shadow_size`
 //! (`PointLightShadowMap`, shared with spot lights), `point_shadows` (of the `PointLight`s the game gave
@@ -62,16 +62,12 @@ pub struct NewDecisions(pub Vec<Decision>);
 #[derive(Component, Default, Clone, Copy)]
 pub struct GovernedCamera;
 
-/// Camera that renders at `resolution_scale` of the window into an offscreen image which a sprite pass then
+/// Camera that renders at `resolution_scale` of the window into an offscreen image which a blit pass then
 /// stretches over the window (bilinear upscale).
 #[derive(Component, Default, Clone, Copy)]
 pub struct ScaledCamera;
 
-/// The bilinear upscale sprite (hidden while `upscale = taa`).
-#[derive(Component)]
-pub(crate) struct UpscaleSprite;
-
-/// The 2D camera that brings the scaled image to the window (sprite, or the TAA present pass).
+/// The 2D camera that brings the scaled image to the window (bilinear blit, or the TAA present pass).
 #[derive(Component, Default, Clone, Copy)]
 pub struct UpscaleCamera;
 
@@ -184,6 +180,7 @@ impl Plugin for QualityPlugin {
                     .in_set(QualitySystems::Apply),
             );
         crate::upscale::build(app);
+        crate::blit::build(app);
         app.insert_resource(self.upscale_settings.clone());
         if self.gpu_timing {
             if let Some(ra) = app.get_sub_app_mut(bevy::render::RenderApp) {
@@ -469,7 +466,7 @@ fn budget_point_shadows(
     }
 }
 
-/// Output size in physical pixels and the sprite size (logical): the window, or the [`UpscaleTarget`] image.
+/// Output size in physical pixels and the logical size: the window, or the [`UpscaleTarget`] image.
 ///
 /// [`UpscaleTarget`]: crate::upscale::UpscaleTarget
 fn output_size(win: &Window, out_img: Option<&crate::upscale::UpscaleTarget>, images: &Assets<Image>) -> (UVec2, Vec2) {
@@ -508,13 +505,12 @@ fn setup_scaled_camera(
             let image = images.add(img);
             commands.insert_resource(ScaledTarget { image: image.clone(), size: UVec2::ZERO, window: wsize, alloc });
             let _ = size;
-            // Upscale pass: a 2D camera on the window (or the snapshot image) drawing one output-sized sprite
+            // Upscale pass: a 2D camera on the window (or the snapshot image) drawing one bilinear blit (blit.rs)
             // of the offscreen image (`upscale = off`) or presenting the TAA history (`taa`).
-            let mut c2 = commands.spawn((Camera2d, Camera { order: 1000, ..default() }, Tonemapping::None, Msaa::Off, UpscaleCamera));
+            let mut c2 = commands.spawn((Camera2d, Camera { order: 1000, ..default() }, Tonemapping::None, Msaa::Off, UpscaleCamera, crate::blit::BlitPresent::fill(image.clone())));
             if let Some(t) = &out_img {
                 c2.insert(RenderTarget::from(t.0.clone()));
             }
-            commands.spawn((Sprite { image: image.clone(), custom_size: Some(out.1), ..default() }, UpscaleSprite));
             image
         }
     };
@@ -526,13 +522,13 @@ fn update_scaled_target(
     windows: Query<&Window, With<PrimaryWindow>>,
     target: Option<ResMut<ScaledTarget>>,
     mut images: ResMut<Assets<Image>>,
-    mut sprites: Query<&mut Sprite, With<UpscaleSprite>>,
+    mut blits: Query<&mut crate::blit::BlitPresent, With<UpscaleCamera>>,
     mut cams: Query<&mut Camera, With<ScaledCamera>>,
     max_scale: Res<MaxResolutionScale>,
     out_img: Option<Res<crate::upscale::UpscaleTarget>>,
 ) {
     let (Some(mut t), Ok(win)) = (target, windows.single()) else { return };
-    let (wsize, logical) = output_size(win, out_img.as_deref(), &images);
+    let (wsize, _) = output_size(win, out_img.as_deref(), &images);
     if wsize != t.window {
         // window resize: re-allocate once for the new window at the largest scale
         let alloc = scaled_size(wsize, if VIEWPORT_SCALING { max_scale.0.max(knobs.resolution_scale) } else { 1.0 });
@@ -549,18 +545,13 @@ fn update_scaled_target(
             for mut c in &mut cams {
                 c.viewport = Some(Viewport { physical_position: UVec2::ZERO, physical_size: want, depth: 0.0..1.0 });
             }
-            for mut s in &mut sprites {
-                s.rect = Some(Rect::new(0.0, 0.0, want.x as f32, want.y as f32));
+            for mut b in &mut blits {
+                b.src = Some(want);
             }
         } else if let Some(mut img) = images.get_mut(&t.image) {
             img.resize(Extent3d { width: want.x, height: want.y, depth_or_array_layers: 1 });
         }
         t.size = want;
-    }
-    for mut s in &mut sprites {
-        if s.custom_size != Some(logical) {
-            s.custom_size = Some(logical);
-        }
     }
 }
 
