@@ -13,6 +13,7 @@
   texture_memory_mb: 300,
   download: (first_frame_mb: 30.0, first_frame_s: 5.0, wasm_br_mb: 6.0),
   shader_compile_ms: 2000.0,
+  cpu_light_clustering: true,
   features: (webgpu: Yes, timestamp_query: Yes, shader_f16: Yes, astc: Yes),
   thermal: (rise_ratio: 1.2, sustained_s: 20.0, baseline_s: 10.0, action: HoldUpgrades, hold_s: 60.0),
   knobs: (

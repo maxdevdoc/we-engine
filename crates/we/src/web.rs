@@ -76,7 +76,7 @@ function freshen(dev, d) { const copies = new Map(), first = []; let out = d;
 // pipeline's completion to its own completion); `shaders` = the distinct WGSL modules with their sizes.
 function pipeTrace() { let prev = 0; const r1 = x => Math.round(x * 10) / 10;
   const list = PT.map(e => { const from = Math.max(prev, e.t); const g = e.done ? Math.max(0, e.done - from) : null; if (e.done) prev = Math.max(prev, e.done);
-    return { k: e.k, label: e.label, t: Math.round(e.t), raf: e.raf, sync_ms: r1(e.sync), gpu_ms: g === null ? null : r1(g), probe_ms: e.probe === null ? null : r1(e.probe), done_t: e.done ? Math.round(e.done) : null, sh: e.sh, wgsl: e.len, depth_only: e.depth_only, samples: e.samples }; });
+    return { k: e.k, label: e.label, t: Math.round(e.t), raf: e.raf, sync_ms: r1(e.sync), gpu_ms: g === null ? null : r1(g), probe_ms: e.probe === null ? null : r1(e.probe), done_t: e.done ? Math.round(e.done) : null, sh: e.sh, ep: e.ep, wgsl: e.len, depth_only: e.depth_only, samples: e.samples }; });
   return { n: list.length, declared: LZ.declared, module_copies: FR.copies, never_built: Object.fromEntries(LZ.unbuilt), sync_ms: r1(PT.reduce((s, e) => s + e.sync, 0)), gpu_ms: r1(list.reduce((s, e) => s + (e.gpu_ms || 0), 0)),
     modules: SMN.length, wgsl_bytes: SMN.reduce((s, m) => s + m.len, 0), wgsl_hash: fnv(SMN.map(m => m.h).sort().join('')), shader_modules: SMN.slice(0, 200), list }; }
 let frameTs = -1, cpuAcc = 0;
@@ -144,7 +144,8 @@ if (window.GPURenderPassEncoder) {
       if (PT.length < 400) { const sm = m => (m && m.module && SM.get(m.module)) || null; const v = sm(d.vertex), f = sm(d.fragment), c = sm(d.compute);
         const e = { k: k === 'createRenderPipeline' ? 'r' : 'c', label: String(d.label || '').slice(0, 80), t: t0, sync: ms, done: 0, raf: rafN, probe: null,
           sh: [v, f, c].filter(Boolean).map(x => x.id), len: [v, f, c].filter(Boolean).reduce((s, x) => s + x.len, 0),
-          depth_only: !d.fragment && !d.compute, samples: (d.multisample && d.multisample.count) || 1 };
+          depth_only: !d.fragment && !d.compute, samples: (d.multisample && d.multisample.count) || 1,
+          ep: [d.vertex, d.fragment, d.compute].filter(Boolean).map(x => String(x.entryPoint || '')) };
         if (PROBE) e.probe = fence(dev);
         PT.push(e); try { dev.queue.onSubmittedWorkDone().then(() => { e.done = T(); }); } catch (x) {} } } };
     GPUDevice.prototype[k] = function (d) { LZ.declared++;
@@ -208,9 +209,12 @@ if (window.GPUAdapter) {
     // `?shadersalt=N` (measurement only): a no-op statement with the number N at the top of every entry point, so no
     // shader matches what the browser's on-disk shader cache holds: a cold-cache load on demand (ADR 0027).
     const salt = Q.get('shadersalt'); let saltN = 0;
+    // `?shaderdump=1` (analysis only): every module's WGSL goes to the run log as a `shader-dump` event; with the
+    // `sh` / `ep` of `pipeline_trace` that is each pipeline's source (crates/we-compat/tests/pipeline_cost.rs).
+    const DUMP = Q.get('shaderdump') === '1';
     const salted = desc => (!salt || !desc.code) ? desc : Object.assign({}, desc, { code: desc.code.replace(/@(?:fragment|vertex|compute)\b[^{]*?\bfn\b[^{]*\{/g, h => h + ' var we_salt_' + (saltN++) + ': f32 = ' + (+salt) + '.25; we_salt_' + (saltN - 1) + ' += 1.0; ') });
     dev.createShaderModule = desc0 => { const desc = salted(desc0); const ts = T(); const m = GPUDevice.prototype.createShaderModule.call(dev, desc); const id = shN++; if (FRESH) SRC.set(m, desc);
-      const rec = { id, h: fnv(desc.code || ''), label: String(desc.label || '').slice(0, 80), len: (desc.code || '').length, t: Math.round(ts), sync_ms: Math.round((T() - ts) * 10) / 10, info_ms: null }; SM.set(m, rec); SMN.push(rec);
+      const rec = { id, h: fnv(desc.code || ''), label: String(desc.label || '').slice(0, 80), len: (desc.code || '').length, t: Math.round(ts), sync_ms: Math.round((T() - ts) * 10) / 10, info_ms: null }; SM.set(m, rec); SMN.push(rec); if (DUMP) stage('shader-dump', { id, label: rec.label, code: desc.code || '' });
       m.getCompilationInfo().then(() => { rec.info_ms = Math.round(T() - ts); }, () => {});
       m.getCompilationInfo().then(ci => { const errs = ci.messages.filter(x => x.type === 'error'); if (errs.length && gpuErrs++ < 12) {
         const lines = (desc.code || '').split('\n'); const ln = errs[0].lineNum || 0;
