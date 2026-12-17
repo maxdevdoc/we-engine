@@ -375,6 +375,12 @@ pub struct DeviceProfile {
     /// 828×1792 (decision 0021); default false (full resolve).
     #[serde(default)]
     pub taa_lean: bool,
+    /// Bevy's CPU light clustering instead of its GPU clustering (five compute pipelines and a per-view readback).
+    /// iPhone 11, B2, 3 interleaved cold loads each: scene-ready 25.3 -> 23.2 s (mean), GPU p95 21.5 -> 19.5 ms,
+    /// CPU +0-1 ms (ADR 0030). Default false (GPU clustering, Bevy's default on WebGPU); `?gpucluster=0|1`
+    /// overrides either way.
+    #[serde(default)]
+    pub cpu_light_clustering: bool,
     /// Time every N-th frame with GPU timestamp queries (default 1 = every frame). On iOS Safari a frame with
     /// timestamp queries and their readback is not overlapped with the next frame's CPU work: frame = CPU + GPU;
     /// without them the GPU of frame n runs while the CPU prepares n+1 (iPhone 11: 23/26 → 18/20 ms, ADR 0021).

@@ -326,11 +326,20 @@ impl Plugin for WeRuntimePlugin {
     }
 }
 
-/// `?gpucluster=0`: Bevy's CPU light clustering instead of its GPU clustering (Bevy's default on WebGPU) — an A/B
-/// switch for the clustering readback path (it reads cluster metadata back every frame per view). Runs at Startup,
-/// before any mesh pipeline is specialized.
-fn light_clustering(cfg: Res<RunConfig>, settings: Option<ResMut<bevy::light::cluster::GlobalClusterSettings>>) {
-    let gpu = cfg.get("gpucluster").is_none_or(|v| v != "0");
+/// Bevy's CPU light clustering instead of its GPU clustering (Bevy's default on WebGPU: five compute pipelines and
+/// a readback of cluster metadata every frame per view) when the device profile asks for it
+/// (`cpu_light_clustering`, ADR 0030) or with `?gpucluster=0`; `?gpucluster=1` keeps the GPU path. Runs at
+/// Startup, before any mesh pipeline is specialized.
+fn light_clustering(
+    cfg: Res<RunConfig>,
+    profile: Option<Res<we_quality::plugin::ActiveProfile>>,
+    settings: Option<ResMut<bevy::light::cluster::GlobalClusterSettings>>,
+) {
+    let gpu = match cfg.get("gpucluster").as_deref() {
+        Some("0") => false,
+        Some(_) => true,
+        None => !profile.is_some_and(|p| p.0.cpu_light_clustering),
+    };
     if let Some(mut s) = settings
         && !gpu
         && s.gpu_clustering.is_some()
