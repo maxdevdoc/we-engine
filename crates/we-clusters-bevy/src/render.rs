@@ -51,6 +51,26 @@ use std::sync::{Arc, Mutex};
 const SELECT_WGSL: &str = concat!(include_str!("shaders/common.wgsl"), include_str!("shaders/select.wgsl"));
 const EXPAND_WGSL: &str = include_str!("shaders/expand.wgsl");
 const DRAW_WGSL: &str = concat!(include_str!("shaders/common.wgsl"), include_str!("shaders/draw.wgsl"));
+
+/// The draw shader for HDR targets: no tonemapping LUT fetch. An HDR camera is tonemapped by Bevy's own pass
+/// (`post.x` is 0 there), but a fetch behind a runtime branch still makes the 3D texture a *used* texture type of
+/// the fragment stage, and on WebKit every used texture type adds ~0.4 s to the cold compile of each pipeline
+/// (ADR 0027; `tests/pipeline_cost.rs` in we-compat lists them).
+fn draw_wgsl_hdr(src: &str) -> String {
+    const FETCH: &str = "c = textureSampleLevel(tonemap_lut, tonemap_sampler, clamp(uv, vec3<f32>(0.0), vec3<f32>(1.0)), 0.0).rgb;";
+    assert!(src.contains(FETCH), "draw.wgsl: the tonemapping LUT fetch changed");
+    src.replacen(FETCH, "c = uv;", 1)
+}
+
+/// A float colour target: an HDR camera's main texture (the 8-bit sRGB formats are the LDR ones). Such a view
+/// never tonemaps in the draw shader ([`draw_wgsl_hdr`]).
+fn is_hdr_format(format: TextureFormat) -> bool {
+    matches!(format, TextureFormat::Rgba16Float | TextureFormat::Rg11b10Ufloat | TextureFormat::Rgba32Float)
+}
+
+fn draw_wgsl_triplanar() -> String {
+    DRAW_WGSL.replacen("const TRIPLANAR: bool = false;", "const TRIPLANAR: bool = true;", 1)
+}
 /// Shadow cache → Bevy's shadow map layer: a full-screen triangle writing the cached depth.
 const CACHE_BLIT_WGSL: &str = r#"
 @group(0) @binding(0) var cache_depth: texture_depth_2d;
@@ -549,6 +569,9 @@ struct Pipelines {
     /// Draw shader: UV mapping, triplanar mapping.
     draw_module: ShaderModule,
     draw_module_tri: ShaderModule,
+    /// [`draw_wgsl_hdr`] of the two above: main / impostor pipelines into an HDR target.
+    draw_module_hdr: ShaderModule,
+    draw_module_tri_hdr: ShaderModule,
     draw: HashMap<DrawKey, RenderPipeline>,
     empty_bg: BindGroup,
     dummy_shadow_view: TextureView,
@@ -868,8 +891,10 @@ fn create_pipelines(device: &RenderDevice, queue: &RenderQueue) -> Pipelines {
     let select_module = module("we_clusters_select", SELECT_WGSL);
     let expand_module = module("we_clusters_expand", EXPAND_WGSL);
     let draw_module = module("we_clusters_draw", DRAW_WGSL);
-    let tri_src: &'static str = Box::leak(DRAW_WGSL.replacen("const TRIPLANAR: bool = false;", "const TRIPLANAR: bool = true;", 1).into_boxed_str());
+    let tri_src: &'static str = Box::leak(draw_wgsl_triplanar().into_boxed_str());
     let draw_module_tri = module("we_clusters_draw_triplanar", tri_src);
+    let draw_module_hdr = module("we_clusters_draw_hdr", Box::leak(draw_wgsl_hdr(DRAW_WGSL).into_boxed_str()));
+    let draw_module_tri_hdr = module("we_clusters_draw_triplanar_hdr", Box::leak(draw_wgsl_hdr(tri_src).into_boxed_str()));
     let pl = |label: &'static str, layouts: &[&BindGroupLayout]| {
         let l: Vec<Option<&wgpu::BindGroupLayout>> = layouts.iter().map(|b| Some(&***b)).collect();
         device.create_pipeline_layout(&PipelineLayoutDescriptor { label: Some(label), bind_group_layouts: &l, immediate_size: 0 })
@@ -995,6 +1020,8 @@ fn create_pipelines(device: &RenderDevice, queue: &RenderQueue) -> Pipelines {
         shadow_impostor_pl,
         draw_module,
         draw_module_tri,
+        draw_module_hdr,
+        draw_module_tri_hdr,
         draw: HashMap::default(),
         empty_bg,
         dummy_shadow_view,
@@ -1123,9 +1150,12 @@ fn draw_pipeline(device: &RenderDevice, p: &Pipelines, key: DrawKey) -> RenderPi
     // (layout, vs, fs, color format, samples, cull, depth format, label)
     let (layout, vs, fs, format, samples, cull, depth_format, label) = match key {
         DrawKey::Main { format, samples, double_sided, indexed, masked, triplanar, invert } => {
-            if triplanar {
-                module = &p.draw_module_tri;
-            }
+            module = match (triplanar, is_hdr_format(format)) {
+                (false, false) => &p.draw_module,
+                (true, false) => &p.draw_module_tri,
+                (false, true) => &p.draw_module_hdr,
+                (true, true) => &p.draw_module_tri_hdr,
+            };
             if invert {
                 front_face = FrontFace::Cw;
             }
@@ -1144,6 +1174,9 @@ fn draw_pipeline(device: &RenderDevice, p: &Pipelines, key: DrawKey) -> RenderPi
             (&p.shadow_masked_pl, vs(indexed), Some("fs_shadow_masked"), Some(format), samples, back(double_sided), CORE_3D_DEPTH_FORMAT, "we_clusters_prepass")
         }
         DrawKey::Impostor { format, samples } => {
+            if is_hdr_format(format) {
+                module = &p.draw_module_hdr;
+            }
             (&p.impostor_pl, "vs_impostor", Some("fs_impostor"), Some(format), samples, None, CORE_3D_DEPTH_FORMAT, "we_clusters_impostor")
         }
         // Depth32Float = Bevy's CORE_3D_SHADOW_MAP_FORMAT.
@@ -1413,7 +1446,7 @@ fn prepare_clusters(
         let invert = view.invert_culling;
         // LDR camera: Bevy tonemaps inside the mesh shader -> so do we (HDR: its tonemapping pass does it).
         let tm = tonemapping.copied().unwrap_or(Tonemapping::None);
-        let method = if camera.hdr || !tm.is_enabled() {
+        let method = if camera.hdr || is_hdr_format(format) || !tm.is_enabled() {
             0
         } else {
             match tm {
@@ -3091,7 +3124,10 @@ mod tests {
         validate("hiz multisampled", &hiz_wgsl(true));
         assert!(hiz_wgsl(true).contains("textureNumSamples") && !hiz_wgsl(false).contains("textureNumSamples"));
         validate("draw", DRAW_WGSL);
-        validate("draw triplanar", &DRAW_WGSL.replacen("const TRIPLANAR: bool = false;", "const TRIPLANAR: bool = true;", 1));
+        validate("draw triplanar", &draw_wgsl_triplanar());
+        validate("draw hdr", &draw_wgsl_hdr(DRAW_WGSL));
+        validate("draw triplanar hdr", &draw_wgsl_hdr(&draw_wgsl_triplanar()));
+        assert_eq!(draw_wgsl_hdr(DRAW_WGSL).matches("textureSampleLevel(tonemap_lut").count(), 0);
         // WE-0002: no texture/sampler handle bound to a `let`.
         for l in DRAW_WGSL.lines() {
             let t = l.trim_start();
