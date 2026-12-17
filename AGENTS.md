@@ -54,3 +54,5 @@ On every push/PR to `main`: non-GPU crate tests + `we docs --check` + `cargo den
 `cargo check --workspace --all-targets` + Bevy crate tests + doc examples (macOS). Before pushing, run the
 same commands locally. rustfmt is not enforced (the tree is not fmt-clean): do not
 reformat files you are not changing.
+A macOS job that GitHub cancels after ~15 min in the queue without running a step (no runner capacity) is re-run
+automatically, at most twice (`.github/workflows/ci-retry.yml`); a run with a really failed step is not.
