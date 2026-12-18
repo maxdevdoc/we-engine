@@ -29,6 +29,8 @@ pub enum WeError {
     CharacterNotRigged { model: String, skins: usize, clips: usize },
     /// Warning: a [`crate::Character`] was spawned but `we` was built without its `character` feature.
     CharacterFeatureOff { model: String },
+    /// Warning: a [`crate::BoneSocket`] names a bone the character's model does not have.
+    UnknownBone { model: String, bone: String, known: Vec<String> },
 }
 
 impl WeError {
@@ -46,6 +48,7 @@ impl WeError {
             WeError::UnknownClip { .. } => "WE-0710",
             WeError::CharacterNotRigged { .. } => "WE-0711",
             WeError::CharacterFeatureOff { .. } => "WE-0712",
+            WeError::UnknownBone { .. } => "WE-0713",
         }
     }
 
@@ -63,6 +66,7 @@ impl WeError {
             WeError::UnknownClip { .. } => HINT_0710,
             WeError::CharacterNotRigged { .. } => HINT_0711,
             WeError::CharacterFeatureOff { .. } => HINT_0712,
+            WeError::UnknownBone { .. } => HINT_0713,
         }
     }
 }
@@ -82,6 +86,7 @@ impl fmt::Display for WeError {
             WeError::CharacterNotRigged { model, skins, clips } => {
                 write!(f, "{} character '{model}' cannot be animated: {skins} skin(s), {clips} clip(s) under an animated root; nothing is drawn", self.code())
             }
+            WeError::UnknownBone { model, bone, known } => write!(f, "{} character '{model}' has no bone '{bone}' for a BoneSocket (the entity stays where it was); known: {}", self.code(), known.join(", ")),
             WeError::CharacterFeatureOff { model } => write!(f, "{} Character '{model}' spawned, but `we` was built without the `character` feature: nothing is drawn", self.code()),
             WeError::PoseInCollider { pose, moved_m, at } => write!(
                 f,
@@ -101,6 +106,7 @@ pub(crate) const HINT_0706: &str = "Move the pose (or the tree/rock/wall) so the
 pub(crate) const HINT_0709: &str = "Only the fires nearest the camera get flames, embers and smoke: 8 at effects quality high, 4 at medium, 2 at low (governor knob `effects`, `we run` -> `scene.weather {fires, fires_drawn, quality}`); the others keep their light. Spawn fewer `Fire`s at once (despawn or hide the far ones with `Visibility::Hidden`), or start the device higher with `tune_quality(|p, _| { p.start_effects(FogQuality::High); })` if its GPU budget allows.";
 pub(crate) const HINT_0710: &str = "Use one of `known` (the animation names in the .glb), or add the clip when building the model: `we-cluster character body.gltf --clips library.glb --keep Idle_Loop,Walk_Loop,<clip> -o web/assets/hero.glb`. The character keeps its other clips; a missing locomotion clip leaves it in the rest pose for that state.";
 pub(crate) const HINT_0711: &str = "`Character` needs a .glb with a skin and at least one animation whose joints sit under one root node. Build it with `we-cluster character <skinned body.gltf> --clips <animation library.glb> --keep Idle_Loop,Walk_Loop,Jog_Fwd_Loop,Jump_Loop -o web/assets/hero.glb` (a mesh without a skin or a library without the body's joint names fails there with \"skeleton mismatch\").";
+pub(crate) const HINT_0713: &str = "Use one of `known` (the node names of the character's .glb: for the Quaternius rig `hand_r`, `hand_l`, `lowerarm_l`, `Head`, `spine_03`, ...). `BoneSocket::new(bone).offset(Transform)` places the entity in that bone's frame; the entity must be a child of the `Character` entity or name it with `.on(character)`.";
 pub(crate) const HINT_0712: &str = "Turn the feature on in the game's Cargo.toml: `we = { path = \"..\", features = [\"character\"] }` (Bevy's glTF loader and animation graph: +0.32 MB brotli of wasm, docs/decisions/0033-character.md). Without it `ThirdPerson` still works and shows a capsule.";
 pub(crate) const HINT_0708: &str = "Edit the profile with its helpers (`keep_last`, `min_fog`, `drop_knob`, `start_at`): they keep every rung degrading its knob. A hand-written `p.ladder` must lower one knob per rung, each rung below the previous value of that knob and inside `p.knobs` ranges; `detail` names the first bad rung.";
 

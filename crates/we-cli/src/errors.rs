@@ -405,6 +405,11 @@ pub const REGISTRY: &[(&str, &str, &str)] = &[
         "Character used without the `character` feature (warning; not drawn)",
         "Turn the feature on in the game's Cargo.toml: `we = { path = \"..\", features = [\"character\"] }` (Bevy's glTF loader and animation graph: +0.32 MB brotli of wasm, docs/decisions/0033-character.md). Without it `ThirdPerson` still works and shows a capsule.",
     ),
+    (
+        "WE-0713",
+        "BoneSocket bone not found (warning; not attached)",
+        "Use one of `known` (the node names of the character's .glb: for the Quaternius rig `hand_r`, `hand_l`, `lowerarm_l`, `Head`, `spine_03`, ...). `BoneSocket::new(bone).offset(Transform)` places the entity in that bone's frame; the entity must be a child of the `Character` entity or name it with `.on(character)`.",
+    ),
     // --- physics (we-physics via the facade) ---
     (
         "WE-0900",

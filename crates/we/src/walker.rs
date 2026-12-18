@@ -89,6 +89,11 @@ pub struct WalkInput {
     pub touch: bool,
     /// Jump pressed this frame (Space / the touch jump button; used by [`crate::ThirdPerson`]).
     pub jump: bool,
+    /// Attack pressed this frame: left mouse button, J, or the touch ATK button ([`crate::ThirdPerson::action_buttons`]).
+    /// The engine does nothing with it: it is yours (`c.play_once("Sword_Attack")`).
+    pub attack: bool,
+    /// Block held: right mouse button, K, or the touch BLK button. Yours as well.
+    pub block: bool,
 }
 
 /// Frames a new [`WalkerCamera`] has existed without rendering (see [`start_walker_camera`]).
@@ -229,6 +234,8 @@ pub(crate) fn read_input(
         toggle_flashlight: keys.just_pressed(KeyCode::KeyF) || t[4] > 0.0,
         touch: t[5] > 0.0,
         jump: keys.just_pressed(KeyCode::Space) || t.get(6).is_some_and(|v| *v > 0.0),
+        attack: mouse.just_pressed(MouseButton::Left) || keys.just_pressed(KeyCode::KeyJ) || t.get(7).is_some_and(|v| *v > 0.0),
+        block: mouse.pressed(MouseButton::Right) || keys.pressed(KeyCode::KeyK) || t.get(8).is_some_and(|v| *v > 0.0),
     };
 }
 

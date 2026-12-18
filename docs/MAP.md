@@ -38,9 +38,9 @@ the repository is ~500k tokens of Rust and ~150k tokens of docs.
 
 | crate | what it is | lines of Rust |
 |---|---|---|
-| `we` | # we — 3D games for the web (WebGPU PWA) written by agents | 5468 |
-| `we-cli` | `we`: build, serve and run the engine on real targets; every result is JSON, every failure a `WE-xxxx` code | 6710 |
-| `we-cluster` | `we-cluster`: offline cluster LOD DAG builder ("Nanite-lite" for WebGPU without 64-bit atomics) | 7955 |
+| `we` | # we — 3D games for the web (WebGPU PWA) written by agents | 6009 |
+| `we-cli` | `we`: build, serve and run the engine on real targets; every result is JSON, every failure a `WE-xxxx` code | 6715 |
+| `we-cluster` | `we-cluster`: offline cluster LOD DAG builder ("Nanite-lite" for WebGPU without 64-bit atomics) | 8292 |
 | `we-clusters-bevy` | `we-clusters-bevy`: GPU cluster LOD ("Nanite-lite") runtime for Bevy 0.20 on WebGPU. | 5868 |
 | `we-compat` | Browser compatibility layer of `we`. | 1330 |
 | `we-doc-examples` | Goal C9 ("all examples are tests"): the ```rust blocks of llms.txt and docs/agent-guide.md and the `we new` | 68 |
@@ -55,18 +55,18 @@ the repository is ~500k tokens of Rust and ~150k tokens of docs.
 
 Open a file from this list at the part you need (`grep -n 'fn name'`, then read that range), not whole.
 
-### we (+10 smaller files)
+### we (+11 smaller files)
 
 | file | lines | what |
 |---|---|---|
+| `src/character.rs` | 898 | Animated, skinned characters: [`Character`] loads a `.glb` made by `we-cluster character` (one skeleton, the |
 | `src/report.rs` | 872 | Probe and final report (what `we run` returns): stage beacons, first frame, scene-ready, frame p50/p95/max |
-| `src/character.rs` | 520 | Animated, skinned characters: [`Character`] loads a `.glb` made by `we-cluster character` (one skeleton, the |
 | `src/snapshot.rs` | 472 | Named camera poses: deterministic snapshots (`?pose=x&snapshot=1`, used by `we snapshot`), pinned views |
-| `src/web.rs` | 457 | Page bridge. On wasm the probe lives in a wasm-bindgen `inline_js` module: it is imported (and its top level |
+| `src/web.rs` | 467 | Page bridge. On wasm the probe lives in a wasm-bindgen `inline_js` module: it is imported (and its top level |
 | `src/world.rs` | 422 | Scene helpers: terrain heightfield, scattering, colliders, night atmosphere (fog + ambient), moonlight. |
-| `src/lib.rs` | 407 | # we — 3D games for the web (WebGPU PWA) written by agents |
-| `src/walker.rs` | 373 | First-person walker: desktop WASD + mouse look (pointer lock on click), Shift run, F flashlight; |
-| `src/third_person.rs` | 367 | Third-person player: [`ThirdPerson`] next to a [`Walker`] turns the first-person walker into a body you see |
+| `src/lib.rs` | 409 | # we — 3D games for the web (WebGPU PWA) written by agents |
+| `src/walker.rs` | 380 | First-person walker: desktop WASD + mouse look (pointer lock on click), Shift run, F flashlight; |
+| `src/third_person.rs` | 371 | Third-person player: [`ThirdPerson`] next to a [`Walker`] turns the first-person walker into a body you see |
 | `src/config.rs` | 241 | Run configuration: page URL query (web) or `--k v` args / `WE_QUERY` (native), device profile choice. |
 | `src/sound.rs` | 235 | Sound (feature `audio`): procedural sounds on Bevy audio (rodio → cpal → WebAudio on the web), so a game |
 | `src/weather.rs` | 158 | Weather and fire: the [`Weather`] resource (`Clear / Fog / Rain / Snow`, intensity, wind) and the [`Fire`] |
@@ -78,7 +78,7 @@ Open a file from this list at the part you need (`grep -n 'fn name'`, then read 
 | `src/run.rs` | 1208 | `we devices`, `we run`, `we report`: open the page on a real target, correlate reports by run nonce, |
 | `src/serve.rs` | 859 | `we serve`: tiny HTTP/1.1 dev server (std::net, thread per connection, keep-alive), optional TLS (rustls+ring). |
 | `src/build.rs` | 672 | `we build web`: cargo (wasm32) -> wasm-bindgen -> [wasm-opt] -> copy web shell -> brotli (+gzip) -> dist/. |
-| `src/errors.rs` | 584 | Error registry: every failure the agent sees carries a stable `WE-xxxx` code, a message and a fix hint. |
+| `src/errors.rs` | 589 | Error registry: every failure the agent sees carries a stable `WE-xxxx` code, a message and a fix hint. |
 | `src/docs.rs` | 554 | `we docs [--check]`: generates `llms-full.txt` (goal C9: one file a model reads whole, <= 60k tokens) from |
 | `src/profile_report.rs` | 549 | `we report --profile <id> [--emulate / --device <dev> / --run <id>] [--poses a,b] [--skip-flip] [--skip-ms]`: |
 | `src/cert.rs` | 430 | Dev TLS leaf for `we serve --https`: make sure the leaf certificate covers every address a phone may use |
@@ -92,12 +92,12 @@ Open a file from this list at the part you need (`grep -n 'fn name'`, then read 
 
 | file | lines | what |
 |---|---|---|
-| `src/character.rs` | 1174 | `we-cluster character`: skinned glTF meshes + an animation library -> one phone-sized `.glb` for the facade's |
+| `src/character.rs` | 1477 | `we-cluster character`: skinned glTF meshes + an animation library -> one phone-sized `.glb` for the facade's |
 | `src/format.rs` | 903 | `.wecl` — cluster LOD runtime format, versions 1, 2 and 3. Spec: `docs/formats/wecl.md`. |
 | `src/foliage.rs` | 740 | Foliage-aware LOD: leaf cards (small disconnected components) cannot be simplified by edge |
 | `examples/render_cut.rs` | 496 | End-to-end GPU path, headless: `.wecl` sections uploaded as-is → compute LOD cut + frustum |
 | `src/tex.rs` | 473 | Textures for cluster meshes: decode (PNG/JPEG), resize, encode once to **UASTC** (Basis Universal, |
-| `src/main.rs` | 424 | `we-cluster` CLI. |
+| `src/main.rs` | 458 | `we-cluster` CLI. |
 | `src/gltf_io.rs` | 406 | glTF 2.0 input (all triangle primitives of the default scene, node transforms baked, merged |
 | `src/texgen.rs` | 358 | Procedural PBR texture sets (CC0 by construction: generated from noise here, no source images): |
 | `tests/foliage.rs` | 356 | Foliage branch of the cluster DAG: classification, area-preserving thinning, impostor root, |
@@ -258,4 +258,4 @@ The title is the conclusion. Read a record only when you change what it decided.
 - `0030` Cold load: which pipelines cost what, and two cuts (iPhone 11: 28.4 → 25.4 s) (2k tokens)
 - `0031` The iPhone profile is picked by the screen, not by the user agent alone (1k tokens)
 - `0032` Weather and fire: one particle pipeline for rain, snow, splashes, flames, embers and smoke (4k tokens)
-- `0033` Animated third-person character: Bevy glTF + animation behind `we/character`, offline `we-cluster character` (3k tokens)
+- `0033` Animated third-person character: Bevy glTF + animation behind `we/character`, offline `we-cluster character` (5k tokens)

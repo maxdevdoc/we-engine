@@ -91,6 +91,15 @@ measure one view, `--query 'gov=0'` to see the cost without the governor, `--que
   give each pose its state in a system (`c.speed = 2.2; c.seek = Some(0.3);`) while `cfg.pose` is set, and look at
   the PNG for a T-pose (clips missing), an exploded mesh (wrong skeleton) or a black body (textures missing:
   the `.wetex` files must sit next to the `.glb`). Full example: llms.txt "A third-person character", `spikes/character`.
+- **Weapons, attacks, enemies** (feature `character`): a prop on a bone = `(Prop::new("sword.glb"),
+  BoneSocket::new("hand_r").offset(..), ChildOf(hero))`; find the offset by looking: give the offset page flags
+  while you tune (`cfg.get("swordrot")`), snapshot an idle and a run pose, and check that the blade leaves the fist
+  on the thumb side and the shield does not cut through the forearm. An attack = `c.play_once(clip).upper_body()
+  .hit_window(from, to)`; test hits only while `c.hitting` (`sweep_hits` between the prop's hilt and tip and each
+  enemy), react to `CharacterEvent`s instead of timers. Enemies = `Character` + `Mover` (set `velocity` or
+  `go_to`); a creature with its own skeleton is built with its file as both mesh and `--clips`. Pinned poses freeze
+  movers: set their `Character::speed` / `seek` per pose to show them walking. Full example: llms.txt "Sword,
+  shield and enemies"; `spikes/character` (poses `armed`, `armed_run`, `slash`, `spiders`).
 - **Physics**: one material + one body on a mesh entity:
   `commands.spawn((Mesh3d(meshes.add(Cuboid::new(0.7, 0.7, 0.7))), MeshMaterial3d(wood), Transform::from_xyz(0.0, 3.0, 0.0), Body::dynamic(), PhysMaterial::WOOD))`.
   Presets WOOD/STONE/GLASS/RUBBER are rigid; METAL (stiff, plastic: dents) and JELLY (soft, elastic) are
@@ -250,6 +259,7 @@ fn keys(keys: Res<ButtonInput<KeyCode>>, mut weather: ResMut<Weather>, mut fires
 | WE-0701 | `?pose=` not in the catalog ~0.5 s after scene-ready | names in `PoseCatalog` and Cargo.toml must match |
 | WE-0706 (warning) | a pose eye stood inside a `Collider` (trunk, wall) and was moved out | move the pose or the object |
 | WE-0710 / 0711 / 0712 (warnings) | `Character`: clip name not in the `.glb` / model without skin or clips / `character` feature off | use a name from `known`, rebuild the model with `we-cluster character .. --keep <clip>`, add the feature |
+| WE-0713 (warning) | `BoneSocket`: the character's model has no bone of that name (the prop stays at the character's feet) | use a name from `known` (`hand_r`, `lowerarm_l`, ...) |
 | WE-0113 | Cargo.lock out of date after you changed dependencies | run the command in `detail.fix` once |
 | WE-0703 | assets still loading after 90 s | too big or wrong path; check `stages` `assets-loaded` |
 | WE-0308 / 0309 / 0310 | page never requested / served but no JS beacon / engine never started | look at the browser (dialogs, hidden window, locked iPhone); stages `served`, `shell`, `stall {resources}` show how far it got |

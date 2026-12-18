@@ -143,6 +143,35 @@ fn populate(mut commands: Commands, ground: Res<Heightfield>, assets: Res<AssetS
   another body (outfits without one), `--tint <material>=<rrggbb>` colours a grey hair texture. Errors: WE-0710 unknown clip, WE-0711 model without skin/clips, WE-0712
   feature off. Costs (Mac, ADR 0033): +0.32 MB brotli of wasm with the feature, +2 pipelines (skinned main pass and
   shadow depth), ~0.4 MB glb + 1.4 MB textures for a 14 K-triangle body with 10 clips. Demo: `spikes/character`.
+- Combat pieces (same `character` feature; ADR 0033 "Combat"): **props on bones**: `commands.spawn((Prop::new("sword.glb"),
+  BoneSocket::new("hand_r").offset(Transform::from_rotation(Quat::from_rotation_x(1.57))), ChildOf(hero)))` (any entity
+  works, e.g. `Mesh3d` + material instead of `Prop`; child of the `Character` entity or `.on(character)`; `offset` is in
+  the bone's frame, +Y along the bone on the Quaternius rig: `hand_r`, `hand_l`, `lowerarm_l`, `Head`; unknown bone =
+  WE-0713 with the names). `Prop` = a static `.glb` from `we-cluster prop in.gltf -o web/assets/sword.glb [--origin x,y,z
+  --rotate rx,ry,rz --scale s]` (grip at the origin; plain Bevy meshes: small things only). **Actions with timing**:
+  `c.play_once("Sword_Attack").upper_body().hit_window(0.35, 0.6)`: `upper_body()` = only the joints from `upper_from`
+  (`spine_01`) down the chain, the legs keep walking or running; `c.hitting` is true inside the window, `c.progress` is
+  the clip's 0..1; `MessageReader<CharacterEvent>` gives `{ entity, clip, phase: ActionPhase::HitStart | HitEnd | Finished }`;
+  `.and_hold()` keeps the last frame (death). **Hit test**: `sweep_hits(hilt, tip, blade_radius, enemy_centre, enemy_radius)`
+  (segment against sphere; hilt/tip from the prop's `GlobalTransform`). **NPCs**: `Mover::new(radius)` next to a
+  `Character`: set `mover.velocity` (x, z m/s) or `mover.go_to(from, target, speed, stop_distance)`; it walks the
+  heightfield inside the `WalkArea` (margin, `min_ground` shore), keeps out of `Collider`s, walkers and other movers, turns to face its way and feeds `Character::speed`.
+  Do not put a `Collider` on a moving entity (its physics footprint stays where it was spawned). Another rig (a
+  spider) goes through the same tool with its own file as mesh and clip library: `we-cluster character Spider.glb
+  --clips Spider.glb -o web/assets/spider.glb`, then `Character::new("spider.glb").clips("Spider_Idle", "Spider_Walk",
+  "Spider_Walk", "Spider_Jump").speeds(v, v).scaled(0.22)` (one gait: the same clip and speed twice).
+  Pipelines: every model from `we-cluster character` shares the two skinned pipelines when its materials agree on
+  sidedness (`--double-sided` / `--single-sided`; the tool adds tangents and a flat normal map where one is missing):
+  hero + props + 8 spiders = 29 pipelines on the iphone-11 emulation, hero alone 28. Cost on a Mac M1 Pro: 8 spiders
+  +0.8 ms CPU and +67 draw calls; spider.glb 105 KB, sword 24 KB + 121 KB textures (brotli).
+  Input: `WalkInput::attack` (pressed: left mouse / J / touch ATK) and `block` (held: right mouse / K / touch BLK) are
+  filled for you and used by nothing in the engine; `ThirdPerson { action_buttons: true, .. }` shows the two touch buttons.
+  Melee clips in the Universal Animation Library: lib 1 `Sword_Attack` 1.53 s, `Sword_Idle` 1.67, `Hit_Chest` 0.33,
+  `Hit_Head` 0.43, `Death01` 2.40, `Roll` 1.47, `Punch_Jab` 0.87, `Punch_Cross` 1.00; lib 2 `Sword_Regular_A` 0.43
+  (`_Rec` 0.97), `_B` 0.53, `_C` 2.00, `Sword_Regular_Combo` 3.00, `Sword_Heavy_Combo` 4.33, `Sword_Block` 1.23,
+  `Sword_Dash` 1.57, `Idle_Shield_Loop` 2.50, `Idle_Shield_Break` 1.07, `Shield_Dash` 1.10, `Shield_OneShot` 0.83,
+  `Hit_Knockback` 0.83, `Melee_Hook` 0.47. A small fight: `--clips lib1.glb,lib2.glb --keep
+  Idle_Loop,Walk_Loop,Jog_Fwd_Loop,Jump_Loop,Sword_Attack,Sword_Regular_A,Sword_Block,Idle_Shield_Loop,Hit_Chest,Hit_Knockback,Death01,Roll`.
 - Meshes: `ClusterMesh(Handle<.wecl>)` (any number of instances per asset) + `ClusterMaterial` — PBR like
   `StandardMaterial` (same lights, shadows, fog, bloom, tonemapping): `base_color, perceptual_roughness, metallic,
   reflectance, emissive, alpha_cutoff` (leaf cards), `textures: ClusterTextures { base_color, normal, orm, emissive }`
@@ -325,8 +354,89 @@ fn guard(time: Res<Time>, mut q: Query<(&mut Character, &mut Transform), With<Gu
     }
 }
 ```
-Cargo.toml: `we = { path = "..", features = ["character"] }`. Without the feature the code compiles and runs (capsule
-body, WE-0712 warning). Touch: left half = stick, right half = orbit, round buttons = jump and flashlight.
+Cargo.toml: `we = { path = "..", features = ["character"] }`; the feature pulls crates that are not in the game's
+Cargo.lock yet, so the next `we build` stops with WE-0113: run the command in its `detail.fix` once
+(`cargo update --workspace --offline`). Without the feature the code compiles and runs (capsule body, WE-0712 warning). Touch: left half = stick, right half = orbit, round buttons = jump and flashlight.
+
+#### Sword, shield and enemies
+```rust
+use we::prelude::*;
+fn main() {
+    we::app("Spiders")
+        .insert_resource(Heightfield::flat(0.0, 60.0))
+        .add_systems(Startup, setup)
+        .add_systems(Update, (attack, enemies).before(we::advanced::WeSet::Player))
+        .run();
+}
+#[derive(Component)]
+struct Blade; // the sword prop: grip at its origin, blade along +Y, 0.8 m
+#[derive(Component)]
+struct Enemy {
+    alive: bool,
+    rest: f32,
+}
+fn setup(mut commands: Commands) {
+    commands.spawn(moonlight(Vec3::new(-0.3, -1.0, -0.4), 2000.0));
+    let hero = commands.spawn((Walker::at(0.0, 0.0), ThirdPerson { action_buttons: true, ..default() }, Character::new("hero.glb"))).id();
+    let grip = Transform::from_xyz(0.0, 0.09, 0.03).with_rotation(Quat::from_rotation_x(std::f32::consts::FRAC_PI_2));
+    commands.spawn((Prop::new("sword.glb"), BoneSocket::new("hand_r").offset(grip), Blade, ChildOf(hero)));
+    let strap = Transform::from_xyz(0.05, 0.14, 0.0).with_rotation(Quat::from_rotation_y(std::f32::consts::FRAC_PI_2));
+    commands.spawn((Prop::new("shield.glb"), BoneSocket::new("lowerarm_l").offset(strap), ChildOf(hero)));
+    for i in 0..6 {
+        let a = i as f32;
+        let spider = Character::new("spider.glb").clips("Spider_Idle", "Spider_Walk", "Spider_Walk", "Spider_Jump").speeds(2.4, 2.4).scaled(0.22);
+        commands.spawn((spider, Mover::new(0.55), Transform::from_xyz(a.sin() * 8.0, 0.0, a.cos() * 8.0), Enemy { alive: true, rest: 0.0 }));
+    }
+}
+/// Left mouse / J / touch ATK: a slash on the upper body (the legs keep running); right mouse / K / BLK: shield up.
+/// While the slash is in its hit window, the blade kills what it touches.
+fn attack(
+    input: Res<WalkInput>,
+    mut hero: Single<&mut Character, (With<ThirdPerson>, Without<Enemy>)>,
+    blade: Single<&GlobalTransform, With<Blade>>,
+    mut enemies: Query<(&mut Enemy, &mut Mover, &mut Character, &Transform)>,
+) {
+    if input.attack && hero.action.is_none() {
+        hero.play_once("Sword_Attack").upper_body().hit_window(0.35, 0.6);
+    } else if input.block && hero.action.is_none() {
+        hero.play("Idle_Shield_Loop").upper_body(); // shield up while held
+    } else if !input.block && hero.action.as_deref() == Some("Idle_Shield_Loop") {
+        hero.stop();
+    }
+    if !hero.hitting {
+        return;
+    }
+    let (hilt, tip) = (blade.translation(), blade.transform_point(Vec3::Y * 0.8));
+    for (mut e, mut mover, mut body, t) in &mut enemies {
+        if e.alive && sweep_hits(hilt, tip, 0.1, t.translation + Vec3::Y * 0.3, 0.6) {
+            e.alive = false;
+            mover.velocity = Vec2::ZERO;
+            body.play_once("Spider_Death").and_hold();
+        }
+    }
+}
+/// Enemies walk to the player and bite; a bite that reaches its hit window next to him staggers him.
+fn enemies(
+    time: Res<Time>,
+    mut hero: Single<(&Transform, &mut Character), (With<ThirdPerson>, Without<Enemy>)>,
+    mut q: Query<(&mut Enemy, &mut Mover, &mut Character, &Transform)>,
+    mut events: MessageReader<CharacterEvent>,
+) {
+    let at = hero.0.translation;
+    for ev in events.read() {
+        if ev.phase == ActionPhase::HitStart && q.get(ev.entity).is_ok_and(|e| e.3.translation.distance(at) < 2.0) {
+            hero.1.play_once("Hit_Chest").upper_body();
+        }
+    }
+    for (mut e, mut mover, mut body, t) in &mut q {
+        e.rest -= time.delta_secs();
+        if e.alive && mover.go_to(t.translation, at, 2.4, 1.5) < 1.7 && e.rest <= 0.0 && body.action.is_none() {
+            body.play_once("Spider_Attack").hit_window(0.45, 0.7);
+            e.rest = 1.6;
+        }
+    }
+}
+```
 
 ### Page flags (`we run --query 'k=v&..'`; native `cargo run -- --k v`)
 `pose=<name>` pin camera (controls off, fixed 60 Hz virtual time) · `snapshot=1` capture PNG at `w=640&h=360` ·
@@ -391,8 +501,8 @@ WE-09xx physics (0900 bad PhysMaterial, 0901 Body without shape, 0902 deformable
 warnings 0904 deformable budget, 0905 physics over CPU budget, 0906 fell out, 0907 unstable reset, 0908 mesh not loaded) ·
 WE-07xx game runtime (0700 asset failed to load: run tools/gen-assets.sh; 0701 unknown pose; 0702 unknown
 profile; 0703 scene not ready; 0704 snapshot readback; warning 0706 pose inside a collider; 0707 retired (point-light
-shadows on cluster meshes work now); 0708 tune_quality left an invalid profile; warning 0709 more fires than the effects budget draws) · WE-08xx release build (0800 over the size budget,
-shadows on cluster meshes work now); 0708 tune_quality left an invalid profile; warnings 0709 Character clip not in the .glb, 0710 Character model without skin/clips, 0711 `character` feature off) · WE-08xx release build (0800 over the size budget,
+shadows on cluster meshes work now); 0708 tune_quality left an invalid profile; warnings 0709 more fires than the effects budget draws, 0710 Character clip not in the .glb, 0711 Character model without
+skin/clips, 0712 `character` feature off, 0713 BoneSocket bone not in the model) · WE-08xx release build (0800 over the size budget,
 0801 wasm-opt missing). Full table with hints: docs/errors.md.
 
 ### Other commands
@@ -511,6 +621,15 @@ measure one view, `--query 'gov=0'` to see the cost without the governor, `--que
   give each pose its state in a system (`c.speed = 2.2; c.seek = Some(0.3);`) while `cfg.pose` is set, and look at
   the PNG for a T-pose (clips missing), an exploded mesh (wrong skeleton) or a black body (textures missing:
   the `.wetex` files must sit next to the `.glb`). Full example: llms.txt "A third-person character", `spikes/character`.
+- **Weapons, attacks, enemies** (feature `character`): a prop on a bone = `(Prop::new("sword.glb"),
+  BoneSocket::new("hand_r").offset(..), ChildOf(hero))`; find the offset by looking: give the offset page flags
+  while you tune (`cfg.get("swordrot")`), snapshot an idle and a run pose, and check that the blade leaves the fist
+  on the thumb side and the shield does not cut through the forearm. An attack = `c.play_once(clip).upper_body()
+  .hit_window(from, to)`; test hits only while `c.hitting` (`sweep_hits` between the prop's hilt and tip and each
+  enemy), react to `CharacterEvent`s instead of timers. Enemies = `Character` + `Mover` (set `velocity` or
+  `go_to`); a creature with its own skeleton is built with its file as both mesh and `--clips`. Pinned poses freeze
+  movers: set their `Character::speed` / `seek` per pose to show them walking. Full example: llms.txt "Sword,
+  shield and enemies"; `spikes/character` (poses `armed`, `armed_run`, `slash`, `spiders`).
 - **Physics**: one material + one body on a mesh entity:
   `commands.spawn((Mesh3d(meshes.add(Cuboid::new(0.7, 0.7, 0.7))), MeshMaterial3d(wood), Transform::from_xyz(0.0, 3.0, 0.0), Body::dynamic(), PhysMaterial::WOOD))`.
   Presets WOOD/STONE/GLASS/RUBBER are rigid; METAL (stiff, plastic: dents) and JELLY (soft, elastic) are
@@ -670,6 +789,7 @@ fn keys(keys: Res<ButtonInput<KeyCode>>, mut weather: ResMut<Weather>, mut fires
 | WE-0701 | `?pose=` not in the catalog ~0.5 s after scene-ready | names in `PoseCatalog` and Cargo.toml must match |
 | WE-0706 (warning) | a pose eye stood inside a `Collider` (trunk, wall) and was moved out | move the pose or the object |
 | WE-0710 / 0711 / 0712 (warnings) | `Character`: clip name not in the `.glb` / model without skin or clips / `character` feature off | use a name from `known`, rebuild the model with `we-cluster character .. --keep <clip>`, add the feature |
+| WE-0713 (warning) | `BoneSocket`: the character's model has no bone of that name (the prop stays at the character's feet) | use a name from `known` (`hand_r`, `lowerarm_l`, ...) |
 | WE-0113 | Cargo.lock out of date after you changed dependencies | run the command in `detail.fix` once |
 | WE-0703 | assets still loading after 90 s | too big or wrong path; check `stages` `assets-loaded` |
 | WE-0308 / 0309 / 0310 | page never requested / served but no JS beacon / engine never started | look at the browser (dialogs, hidden window, locked iPhone); stages `served`, `shell`, `stall {resources}` show how far it got |
@@ -744,7 +864,7 @@ Every ```rust block in llms.txt and this guide is a complete file and is compile
 editing llms.txt, this guide, docs/errors.md, docs/formats/*.md or the prelude, run `we docs` and commit
 `llms-full.txt` (CI: `we docs --check`, WE-0112 when stale).
 
-# Part 3. API: `use we::prelude::*;` (117 names; generated from the sources)
+# Part 3. API: `use we::prelude::*;` (124 names; generated from the sources)
 
 Engine items with their doc comments, derives, public fields, inherent methods and trait impls.
 Private fields are omitted (build such structs with their constructors or `..default()`).
@@ -862,6 +982,8 @@ pub enum WeError {
     CharacterNotRigged { model: String, skins: usize, clips: usize },
     /// Warning: a [`crate::Character`] was spawned but `we` was built without its `character` feature.
     CharacterFeatureOff { model: String },
+    /// Warning: a [`crate::BoneSocket`] names a bone the character's model does not have.
+    UnknownBone { model: String, bone: String, known: Vec<String> },
 }
 impl WeError {
     pub fn code(&self) -> &'static str;
@@ -1039,6 +1161,11 @@ pub struct WalkInput {
     pub touch: bool,
     /// Jump pressed this frame (Space / the touch jump button; used by [`crate::ThirdPerson`]).
     pub jump: bool,
+    /// Attack pressed this frame: left mouse button, J, or the touch ATK button ([`crate::ThirdPerson::action_buttons`]).
+    /// The engine does nothing with it: it is yours (`c.play_once("Sword_Attack")`).
+    pub attack: bool,
+    /// Block held: right mouse button, K, or the touch BLK button. Yours as well.
+    pub block: bool,
 }
 
 // crates/we/src/walker.rs
@@ -1081,6 +1208,35 @@ pub struct WalkerCamera;
 
 ```rust
 // crates/we/src/character.rs
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ActionPhase {
+    /// The clip entered its `hit_window`: the blow lands from now...
+    HitStart,
+    /// ...until now.
+    HitEnd,
+    /// A `play_once` clip reached its end.
+    Finished,
+}
+
+// crates/we/src/character.rs
+/// Puts an entity on a bone of a [`Character`]: spawn it as a child of the character (or name one with
+/// [`BoneSocket::on`]) and it follows that joint: a sword in `hand_r`, a shield on `lowerarm_l`.
+/// `offset` is the entity's transform in the bone's frame (for the Quaternius rig a bone's +Y runs along the bone).
+/// A bone the model does not have is WE-0713 (the warning lists the bone names).
+#[derive(Component, Clone, Debug)]
+pub struct BoneSocket {
+    pub bone: String,
+    pub offset: Transform,
+    /// The character, when the entity is not its child.
+    pub character: Option<Entity>,
+}
+impl BoneSocket {
+    pub fn new(bone: &str) -> BoneSocket;
+    pub fn offset(self, offset: Transform) -> Self;
+    pub fn on(self, character: Entity) -> Self;
+}
+
+// crates/we/src/character.rs
 /// An animated character: `commands.spawn((Character::new("hero.glb"), Transform::from_xyz(2.0, 0.0, 3.0)))`.
 /// The entity's `Transform` is the feet; the model looks along the entity's -Z. On a [`crate::Walker`] with
 /// [`crate::ThirdPerson`] it is the player's body and `speed` / `airborne` are set for you; for other
@@ -1120,6 +1276,19 @@ pub struct Character {
     pub once: bool,
     /// Looping clip that follows a `play_once`.
     pub next: Option<String>,
+    /// The action plays on the upper body only (joints from `upper_from` down the chain): the legs keep walking.
+    pub upper_body: bool,
+    /// First joint of the upper body for `upper_body` actions.
+    pub upper_from: String,
+    /// A finished `play_once` stays on its last frame (death) instead of returning to locomotion.
+    pub hold: bool,
+    /// Part of the action clip (normalised 0..1) during which `hitting` is true and [`CharacterEvent`]s
+    /// `HitStart` / `HitEnd` are sent.
+    pub hit_window: Option<(f32, f32)>,
+    /// State (read): the action is inside its `hit_window`.
+    pub hitting: bool,
+    /// State (read): normalised time of the action clip, 0..1 (0 without an action).
+    pub progress: f32,
 }
 impl Character {
     pub fn new(model: &str) -> Character;
@@ -1137,6 +1306,55 @@ impl Character {
     pub fn then(&mut self, clip: &str) -> &mut Self;
     /// Back to locomotion.
     pub fn stop(&mut self) -> &mut Self;
+    /// The current action moves only the upper body; the legs keep their locomotion (a slash while running).
+    pub fn upper_body(&mut self) -> &mut Self;
+    /// The current `play_once` clip stays on its last frame when it ends (death).
+    pub fn and_hold(&mut self) -> &mut Self;
+    /// The blow lands between these normalised times of the current action clip (0..1): `hitting` is true there
+    /// and `CharacterEvent`s `HitStart` / `HitEnd` are sent.
+    pub fn hit_window(&mut self, from: f32, to: f32) -> &mut Self;
+}
+
+// crates/we/src/character.rs
+/// What happened to a [`Character`]'s action clip: read with `MessageReader<CharacterEvent>`.
+#[derive(bevy::ecs::message::Message, Clone, Debug, PartialEq)]
+pub struct CharacterEvent {
+    pub entity: Entity,
+    pub clip: String,
+    pub phase: ActionPhase,
+}
+
+// crates/we/src/mover.rs
+/// Ground movement for a non-player entity: `commands.spawn((Character::new("spider.glb"), Mover::new(0.5),
+/// Transform::from_xyz(4.0, 0.0, -6.0)))`, then each frame `mover.velocity = toward_player * 2.0`
+/// (`Vec2::ZERO` = stand). The entity's `Transform` is moved and turned for you.
+#[derive(Component, Clone, Debug)]
+pub struct Mover {
+    /// Wanted ground velocity (x, z), m/s.
+    pub velocity: Vec2,
+    /// Body radius against footprints, walkers and other movers, m.
+    pub radius: f32,
+    /// How fast it turns toward its velocity, rad/s.
+    pub turn_speed: f32,
+    /// State (read): the speed it really moved at last frame, m/s (less than `velocity` when blocked).
+    pub speed: f32,
+}
+impl Mover {
+    pub fn new(radius: f32) -> Mover;
+    /// Sets the velocity toward `target` (world x, z) at `speed`, stopping within `stop` metres. Returns the distance.
+    pub fn go_to(&mut self, from: Vec3, target: Vec3, speed: f32, stop: f32) -> f32;
+}
+
+// crates/we/src/character.rs
+/// A static model from a `.glb` (a sword, a crate): `commands.spawn((Prop::new("sword.glb"), BoneSocket::new("hand_r"),
+/// ChildOf(hero)))`. Build the file with `we-cluster prop in.gltf -o web/assets/sword.glb` (textures as `.wetex`).
+/// Drawn as plain Bevy meshes: for small things; heavy geometry belongs in a `ClusterMesh`. Cargo feature `character`.
+#[derive(Component, Clone, Debug)]
+pub struct Prop {
+    pub model: String,
+}
+impl Prop {
+    pub fn new(model: &str) -> Prop;
 }
 
 // crates/we/src/third_person.rs
@@ -1162,6 +1380,8 @@ pub struct ThirdPerson {
     pub jump_height: f32,
     /// Fall acceleration of the jump, m/s².
     pub gravity: f32,
+    /// Show the touch ATK and BLK buttons (they fill `WalkInput::attack` / `block`, like the mouse buttons and J / K).
+    pub action_buttons: bool,
     /// State: world yaw the body faces (radians, 0 = toward -Z). Yours to set while a free pose is pinned.
     pub facing: f32,
     /// State: height of the feet above the ground, m (> 0 while jumping). Yours to set while a free pose is pinned.
@@ -1172,6 +1392,11 @@ pub struct ThirdPerson {
     pub camera_distance: f32,
 }
 // impl Default for ThirdPerson
+
+// crates/we/src/character.rs
+/// True when a blow swept from `from` to `to` (a blade's tip last frame and this frame, or hilt to tip) with
+/// `radius` touches a target sphere: segment-to-point distance against the two radii.
+pub fn sweep_hits(from: Vec3, to: Vec3, radius: f32, target: Vec3, target_radius: f32) -> bool;
 
 // crates/we/src/snapshot.rs
 /// One named view. `ground`: `eye.y`/`target.y` are heights above the [`Heightfield`] (walker poses).
@@ -1768,7 +1993,7 @@ impl ClusterTextures {
 ### Bevy re-exports (docs: docs.rs/bevy/0.20.1; everything else: `we::bevy::…`)
 
 - `bevy::light`: NotShadowCaster, NotShadowReceiver
-- app and ECS: Added, App, Bundle, Changed, ChildOf, Children, Commands, Component, DetectChanges, Entity, IntoScheduleConfigs, Local, Name, Plugin, PostStartup, Query, Res, ResMut, Resource, Single, Startup, Update, With, Without, default, resource_added, resource_exists
+- app and ECS: Added, App, Bundle, Changed, ChildOf, Children, Commands, Component, DetectChanges, Entity, IntoScheduleConfigs, Local, Name, Plugin, PostStartup, MessageReader, Query, Res, ResMut, Resource, Single, Startup, Update, With, Without, default, resource_added, resource_exists
 - math: Dir3, EulerRot, Quat, Vec2, Vec3, Vec3Swizzles
 - transforms, time, input: ButtonInput, GlobalTransform, KeyCode, MouseButton, Time, Transform, Visibility
 - assets, meshes, materials: AlphaMode, AssetServer, Assets, Capsule3d, Cone, Cuboid, Cylinder, Handle, Image, Mesh, Mesh3d, MeshMaterial3d, Meshable, Plane3d, Sphere, StandardMaterial, Torus
@@ -1904,6 +2129,7 @@ Source of truth: `crates/we-quality/src/codes.rs` (mirrored in the CLI registry;
 | **WE-0710** | Character clip not found (warning) | Use one of `known` (the animation names in the .glb), or add the clip when building the model: `we-cluster character body.gltf --clips library.glb --keep Idle_Loop,Walk_Loop,<clip> -o web/assets/hero.glb`. The character keeps its other clips; a missing locomotion clip leaves it in the rest pose for that state. |
 | **WE-0711** | Character model has no skeleton or no animation (warning; not drawn) | `Character` needs a .glb with a skin and at least one animation whose joints sit under one root node. Build it with `we-cluster character <skinned body.gltf> --clips <animation library.glb> --keep Idle_Loop,Walk_Loop,Jog_Fwd_Loop,Jump_Loop -o web/assets/hero.glb` (a mesh without a skin or a library without the body's joint names fails there with "skeleton mismatch"). |
 | **WE-0712** | Character used without the `character` feature (warning; not drawn) | Turn the feature on in the game's Cargo.toml: `we = { path = "..", features = ["character"] }` (Bevy's glTF loader and animation graph: +0.32 MB brotli of wasm, docs/decisions/0033-character.md). Without it `ThirdPerson` still works and shows a capsule. |
+| **WE-0713** | BoneSocket bone not found (warning; not attached) | Use one of `known` (the node names of the character's .glb: for the Quaternius rig `hand_r`, `hand_l`, `lowerarm_l`, `Head`, `spine_03`, ...). `BoneSocket::new(bone).offset(Transform)` places the entity in that bone's frame; the entity must be a child of the `Character` entity or name it with `.on(character)`. |
 
 ### Physics (`we-physics`, materials and bodies)
 

@@ -25,6 +25,7 @@ lists `boulder_01` at 123,976 triangles; the glTF it serves has 66,122).
 | Quaternius packs | Quaternius (Tomás Laulhé) | "Free to use in personal, educational and commercial projects. (CC0 License)" on each pack page; `License.txt` / `License_Standard.txt` inside each zip: "License: CC0 1.0 Universal (CC0 1.0) Public Domain Dedication" | https://quaternius.com/packs/universalanimationlibrary.html (same sentence on every pack page listed below), and the license file in each archive |
 | Poly Haven | Poly Haven and the artists named per asset | "Our assets are all licensed as CC0, which is effectively Public Domain even in jurisdictions that do not support the Public Domain." ... "You can redistribute them, share them around, include them when sharing your own work, or even in a product you sell." | https://polyhaven.com/license |
 | Kenney kits | Kenney (kenney.nl) | Pack page: "CC0 License" (linked to the CC0 deed); `License.txt` inside each zip: "License: (Creative Commons Zero, CC0) ... You can use this content for personal, educational, and commercial purposes." | https://kenney.nl/assets/survival-kit , https://kenney.nl/assets/nature-kit , and `License.txt` in each archive |
+| Quaternius "Easy Enemy Pack" (January 2019), the `Spider` model as GLB from Poly Pizza | Quaternius (Tomás Laulhé) | Pack page: "License CC0" (linked to the CC0 deed) and "All in FBX, OBJ and Blend formats, free to use in personal and commercial projects."; the author's itch.io page: "FBX, OBJ and Blend formats and CC0 license."; the Poly Pizza model page (uploader account `Quaternius`): "Public Domain (CC0)" | https://quaternius.com/packs/easyenemy.html , https://quaternius.itch.io/animated-easy-enemies , https://poly.pizza/m/yRYJiAJyiM . No license file travels with the model: the author's itch.io zip has none and the GLB carries no license metadata |
 
 The Quaternius archives are the free "Standard" tier of each pack (a subset of the paid "Source" tier); the
 Standard tier itself is CC0 as quoted above. The downloads are anonymous: itch.io and kenney.nl hand out a
@@ -90,6 +91,48 @@ Read from the files; none of this has been run in the engine yet.
 - All character materials are opaque and double-sided; no extensions are required.
 - Ignore the `Legacy/` folder of the outfits archive: those glTF files reference textures that are not next to
   them (and one part carries a stray `Jog_Fwd_Loop` clip). Use `Exports/glTF (Godot-Unreal)/Outfits/`.
+
+## Weapons (from the Fantasy Props MegaKit already listed under the Quaternius kits)
+
+| Asset | File | Triangles | Materials / textures | Geometry |
+|---|---|---|---|---|
+| Bronze sword | `fantasy-props-megakit/Exports/glTF/Sword_Bronze.gltf` | 1,540 | 1 (`MI_Trim_Props_Vertex`), base colour / normal / ORM PNG 2048x2048 (shared trim sheet) | 1.13 m long, blade along +Y to y = 0.92, grip y = -0.14..0.00, pommel to y = -0.21, identity node transform |
+| Wooden round shield | `fantasy-props-megakit/Exports/glTF/Shield_Wooden.gltf` | 1,404 | 3 (wood, metal rim and boss, handle), 9 PNG 2048x2048 | 0.62 m across in the XY plane, front (boss) toward +Z, handle bar along Y at the origin |
+
+Both carry `COLOR_0` vertex colours that tint the trim sheets in the author's engines; `we-cluster prop` drops them
+(position, normal, UV 0 only), so the metal parts come out in the sheet's untinted colour.
+
+## Enemies
+
+| Asset | Source URL | Format | Triangles | Textures | Rig / clips | Download |
+|---|---|---|---|---|---|---|
+| Spider, from the Quaternius "Easy Enemy Pack" (January 2019): `quaternius-easy-enemy/Spider.glb` | https://poly.pizza/m/yRYJiAJyiM (file `https://static.poly.pizza/4259fbdb-afb5-4d40-9108-363625dd6b6e.glb`); pack page https://quaternius.com/packs/easyenemy.html | GLB (written by FBX2glTF v0.9.7) | 2,712 (one mesh, 2 primitives: body 1,944, eyes 768) | none: 2 flat-colour materials (near-black body, dark red eyes; metallic 0.4, roughness 0.42), no UVs, no vertex colours | one skin, 39 joints; 5 clips, 7.5 s, 24 fps, linear, rotation on most joints, translation only on `Body` and the 8 foot joints, no scale channels | 0.4 MB |
+
+Clips (name, seconds), read from the GLB: `SpiderArmature|Spider_Walk` 0.83, `SpiderArmature|Spider_Attack` 0.75,
+`SpiderArmature|Spider_Death` 1.04, `SpiderArmature|Spider_Idle` 4.17, `SpiderArmature|Spider_Jump` 0.71. All are in
+place: the `Root` joint has no channel (`Body` moves only vertically and a little along Z in the attack; in
+`Spider_Death` it ends 0.2 units below the ground plane). There is no run clip.
+
+Runs in the engine (`spikes/character`, `we-cluster character Spider.glb --clips Spider.glb`: the tool drops the
+`SpiderArmature|` prefix, so the clips are `Spider_Walk`, ...; drawn at scale 0.22 = 1.3 m across). The rest is
+read from the file.
+
+- **Why this file and not the author's archive**: the pack as Quaternius distributes it (itch.io upload 1254673,
+  3.1 MB, and the Google Drive folder linked from the pack page) holds only FBX, OBJ and Blend. The GLB on Poly
+  Pizza is an FBX conversion published under the `Quaternius` account there; its triangle count (2,712) and the two
+  material colours match `Spider.obj` / `Spider.mtl` of the itch.io zip, and `Spider.fbx` there names the same
+  five takes (as `HumanArmature|Spider_Walk`, ...; the GLB says `SpiderArmature|...`). The lock pins the GLB by a
+  plain URL on `static.poly.pizza` (no signed link).
+- **Scale 100 and a -90 degree X rotation sit on the nodes**: `SpiderArmature` and the mesh node `Cube` both carry
+  `scale [100, 100, 100]` and rotation `[-0.7071, 0, 0, 0.7071]`; the vertex data is Z-up and about 0.06 units
+  wide. With the node transforms applied the spider is 5.9 wide (X), 1.9 high (Y), 5.3 long (Z) in glTF units,
+  feet at Y = 0: it has to be scaled down for a scene in metres (x 0.1 gives a 0.6 m spider).
+- **It faces +Z**: the vertices weighted to `Head` and the eye primitive are on the +Z side, `Abdomen` on -Z.
+- Joints: `Root`, `Body`, `Thorax`, `Head`, `Abdomen`, 8 legs of 3 joints (`FrontLeg.L`, `FrontLeg2.L`,
+  `FrontLeg3.L`, `MidFrontLeg*`, `MidBackLeg*`, `BackLeg*`, `.L`/`.R`), 8 foot joints (`FrontFoot.L`, ...; the
+  right front one is named `FrontFoot2.R`) and `PoleTarget.L`/`.R`. The foot joints are children of `Root`, not of
+  the legs, and the mesh is weighted to them; the pole targets carry no weights. The clips are baked (no IK needed).
+- Materials are opaque and single-sided; no extensions are used.
 
 ## Environment: Poly Haven models (photoscanned / PBR, 1k texture variant)
 

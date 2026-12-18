@@ -8,7 +8,7 @@ description = "Week 15 demo: an animated third-person character (Character + Thi
 
 # `we build` / `we snapshot` defaults (PoseCatalog names in src/main.rs)
 [package.metadata.we]
-poses = "idle,face,walk,run,jump,sit,behind,wall"
+poses = "idle,face,walk,run,jump,sit,armed,armed_run,slash,spiders,behind,wall"
 
 [dependencies]
 we = { path = "../../crates/we", features = ["character"] }
