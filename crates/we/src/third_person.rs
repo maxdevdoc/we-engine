@@ -39,6 +39,10 @@ pub struct ThirdPerson {
     pub jump_height: f32,
     /// Fall acceleration of the jump, m/s².
     pub gravity: f32,
+    /// The camera swings behind the body while it moves: how fast the orbit eases toward the body's facing, 1/s
+    /// (0 = never, the camera turns only by mouse / drag). It waits 0.6 s after the last look input and does not
+    /// swing round when the body runs toward the camera.
+    pub follow: f32,
     /// Show the touch ATK and BLK buttons (they fill `WalkInput::attack` / `block`, like the mouse buttons and J / K).
     pub action_buttons: bool,
     /// State: world yaw the body faces (radians, 0 = toward -Z). Yours to set while a free pose is pinned.
@@ -61,6 +65,7 @@ impl Default for ThirdPerson {
             turn_speed: 12.0,
             jump_height: 0.9,
             gravity: 18.0,
+            follow: 1.6,
             action_buttons: false,
             facing: 0.0,
             altitude: 0.0,
@@ -81,6 +86,8 @@ pub(crate) struct ThirdPersonRig {
     anchor: Vec3,
     last: Option<Vec3>,
     vertical: f32,
+    /// Seconds since the player last turned the camera.
+    look_idle: f32,
 }
 
 /// Camera keeps this far from what it hit, m.
@@ -109,7 +116,7 @@ pub(crate) fn init(
                 ChildOf(body),
             ));
         }
-        commands.entity(e).insert(ThirdPersonRig { body, anchor: t.translation, last: None, vertical: 0.0 });
+        commands.entity(e).insert(ThirdPersonRig { body, anchor: t.translation, last: None, vertical: 0.0, look_idle: 0.0 });
         crate::web::set_jump_ui(tp.jump_height > 0.0);
         crate::web::set_action_ui(tp.action_buttons);
     }
@@ -230,6 +237,18 @@ fn turn_toward(from: f32, to: f32, max: f32) -> f32 {
     from + d.clamp(-max, max)
 }
 
+/// How far the orbit yaw moves this frame toward the body's `facing` (radians, signed): an exponential ease at
+/// `rate` 1/s; nothing when the body faces the camera (more than 150 degrees away), so backing up or running at the
+/// camera does not spin it.
+fn follow_step(facing: f32, yaw: f32, rate: f32, dt: f32) -> f32 {
+    use std::f32::consts::{PI, TAU};
+    let d = (facing - yaw + PI).rem_euclid(TAU) - PI;
+    if d.abs() < 0.01 || d.abs() > 150f32.to_radians() {
+        return 0.0;
+    }
+    d * (1.0 - (-rate * dt).exp())
+}
+
 /// Body state (speed, facing, jump), body placement and the orbit camera. Runs after the walker moved.
 #[allow(clippy::too_many_arguments, clippy::type_complexity)]
 pub(crate) fn drive(
@@ -238,14 +257,14 @@ pub(crate) fn drive(
     tour: Res<TourState>,
     cfg: Res<RunConfig>,
     world: CameraWorld,
-    mut players: Query<(Entity, &Walker, &mut ThirdPerson, &mut ThirdPersonRig, &Transform, &Children, Option<&mut Character>)>,
+    mut players: Query<(Entity, &mut Walker, &mut ThirdPerson, &mut ThirdPersonRig, &Transform, &Children, Option<&mut Character>)>,
     mut cams: Query<&mut Transform, (With<WalkerCamera>, Without<Walker>, Without<PlayerBody>)>,
     mut bodies: Query<&mut Transform, (With<PlayerBody>, Without<Walker>, Without<WalkerCamera>)>,
 ) {
     let dt = time.delta_secs().min(0.1);
     // a pinned pose (`?pose=`, snapshots): nothing moves; on a free pose the game owns facing / altitude / Character state
     let pinned = cfg.pose.is_some();
-    for (e, w, mut tp, mut rig, t, children, character) in &mut players {
+    for (e, mut w, mut tp, mut rig, t, children, character) in &mut players {
         let free_camera = tour.active && tour.free;
         if !free_camera {
             let here = t.translation;
@@ -257,6 +276,14 @@ pub(crate) fn drive(
                 tp.speed += (v.length() - tp.speed) * k;
                 if v.length() > 0.3 {
                     tp.facing = turn_toward(tp.facing, f32::atan2(-v.x, -v.y), tp.turn_speed * dt);
+                }
+                // the camera follows the back: movement is camera-relative, so walking sideways curves into a turn
+                rig.look_idle = if input.look.length_squared() > 1e-6 { 0.0 } else { rig.look_idle + dt };
+                if tp.follow > 0.0 && !tour.active && rig.look_idle > 0.6 && tp.speed > 0.5 {
+                    let d = follow_step(tp.facing, w.yaw, tp.follow, dt);
+                    if d != 0.0 {
+                        w.yaw += d;
+                    }
                 }
                 if input.jump && !tour.active && tp.altitude <= 0.0 && tp.jump_height > 0.0 {
                     rig.vertical = (2.0 * tp.gravity * tp.jump_height).sqrt();
@@ -326,6 +353,21 @@ pub(crate) fn drive(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn camera_follows_the_back_but_not_a_body_coming_at_it() {
+        // body turned 90 degrees left of the camera: the yaw eases toward it and never overshoots
+        let mut yaw = 0.0f32;
+        for _ in 0..600 {
+            yaw += follow_step(1.5, yaw, 1.6, 1.0 / 60.0);
+        }
+        assert!((yaw - 1.5).abs() < 0.02 && yaw <= 1.5, "{yaw}");
+        // across the +-pi seam it takes the short way
+        assert!(follow_step(-3.0, 3.0, 1.6, 0.016) > 0.0);
+        // running at the camera (175 degrees) or already behind: no swing
+        assert_eq!(follow_step(175f32.to_radians(), 0.0, 1.6, 0.016), 0.0);
+        assert_eq!(follow_step(0.3, 0.3, 1.6, 0.016), 0.0);
+    }
 
     #[test]
     fn camera_stops_at_footprints() {

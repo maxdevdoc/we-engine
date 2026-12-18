@@ -51,7 +51,7 @@ pub fn light_radius(game: &Game) -> f32 {
 pub fn arm(commands: &mut Commands, hero: Entity) {
     let grip = Transform::from_xyz(0.0, 0.09, 0.03).with_rotation(Quat::from_rotation_x(std::f32::consts::FRAC_PI_2));
     commands.spawn((Prop::new("sword.glb"), BoneSocket::new("hand_r").offset(grip), Blade, ChildOf(hero)));
-    let strap = Transform::from_xyz(0.05, 0.14, 0.0).with_rotation(Quat::from_rotation_y(std::f32::consts::FRAC_PI_2));
+    let strap = Transform::from_xyz(0.05, 0.14, 0.0).with_rotation(Quat::from_rotation_y(-std::f32::consts::FRAC_PI_2));
     commands.spawn((Prop::new("shield.glb"), BoneSocket::new("lowerarm_l").offset(strap), ChildOf(hero)));
 }
 
