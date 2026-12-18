@@ -123,7 +123,7 @@ pub fn knobs_json(k: &Knobs) -> Value {
         "shadow_map_size": k.shadow_map_size, "shadow_cascades": k.shadow_cascades,
         "fog": k.fog.as_str(), "msaa": k.msaa, "reflections": k.reflections.as_str(), "upscale": k.upscale.as_str(),
         "point_shadows": k.point_shadows, "point_shadow_size": k.point_shadow_size,
-        "shadow_filter": k.shadow_filter.as_str(),
+        "shadow_filter": k.shadow_filter.as_str(), "effects": k.effects.as_str(),
     })
 }
 
@@ -145,6 +145,7 @@ pub fn diff_knobs(a: &Knobs, b: &Knobs) -> Vec<KnobChange> {
     f("point_shadows", json!(a.point_shadows), json!(b.point_shadows));
     f("point_shadow_size", json!(a.point_shadow_size), json!(b.point_shadow_size));
     f("shadow_filter", json!(a.shadow_filter.as_str()), json!(b.shadow_filter.as_str()));
+    f("effects", json!(a.effects.as_str()), json!(b.effects.as_str()));
     v
 }
 

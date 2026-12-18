@@ -255,6 +255,7 @@ pub(crate) fn build_heightfield(
 pub(crate) fn apply_atmosphere(
     mut commands: Commands,
     atm: Res<Atmosphere>,
+    weather: Res<we_light::Weather>,
     knobs: Option<Res<QualityKnobs>>,
     cfg: Res<RunConfig>,
     cams: Query<Entity, (With<Camera3d>, With<crate::walker::WalkerCamera>)>,
@@ -269,10 +270,24 @@ pub(crate) fn apply_atmosphere(
         t.translation = w.translation();
     }
     let knob_changed = knobs.as_ref().is_some_and(|k| k.is_changed());
-    if !atm.is_changed() && !knob_changed && new_cams.is_empty() {
+    if !atm.is_changed() && !knob_changed && new_cams.is_empty() && !weather.is_changed() {
         return;
     }
-    commands.insert_resource(ClearColor(atm.sky));
+    // Fog per weather (`Weather::fog_look`): the game's fog × the weather's multipliers; the sky sinks into the
+    // fog as it thickens. `Clear` leaves everything as the game set it.
+    let look = weather.fog_look();
+    let fog_color = {
+        let c = atm.fog_color.to_linear();
+        let c = Vec3::new(c.red, c.green, c.blue) * look.brighten;
+        let grey = Vec3::splat(c.dot(Vec3::new(0.2126, 0.7152, 0.0722)));
+        let c = c.lerp(grey, look.grey);
+        Color::linear_rgb(c.x, c.y, c.z)
+    };
+    let fog_density = atm.fog_density * look.distance;
+    let volumetric_density = atm.volumetric_density * look.volumetric;
+    let hidden = ((look.distance - 1.0) / 4.0).clamp(0.0, 0.92);
+    let sky = if hidden > 0.0 { bevy::color::Mix::mix(&atm.sky, &fog_color, hidden) } else { atm.sky };
+    commands.insert_resource(ClearColor(sky));
     commands.insert_resource(GlobalAmbientLight { color: atm.ambient, brightness: atm.ambient_brightness, ..default() });
     // TAA averages a per-frame jittered march (the static dither pattern of the fog goes away)
     let taa = knobs.as_ref().is_some_and(|k| k.upscale == we_quality::Upscale::Taa);
@@ -293,15 +308,15 @@ pub(crate) fn apply_atmosphere(
     // at 16 steps on a 3024×1654 canvas, see docs/decisions/0008-night-lighting.md).
     let bevy_vol = cfg.get("volfog").as_deref() == Some("bevy");
     let (div, steps) = we_quality::profile_report::fog_params(fog_q);
-    let vol = steps > 0 && atm.volumetric_density > 0.0;
+    let vol = steps > 0 && volumetric_density > 0.0;
     let bevy_steps = if bevy_vol && vol { if fog_q == FogQuality::High { 32 } else { 12 } } else { 0 };
     match (bevy_steps > 0, fogbox.single_mut()) {
         (true, Ok((_, mut fv))) => {
-            fv.density_factor = atm.volumetric_density;
+            fv.density_factor = volumetric_density;
             fv.light_intensity = atm.beam;
         }
         (true, Err(_)) => {
-            commands.spawn((FogVolume { density_factor: atm.volumetric_density, light_intensity: atm.beam, ..default() }, Transform::from_scale(Vec3::new(160.0, 24.0, 160.0)), FogBox));
+            commands.spawn((FogVolume { density_factor: volumetric_density, light_intensity: atm.beam, ..default() }, Transform::from_scale(Vec3::new(160.0, 24.0, 160.0)), FogBox));
         }
         (false, Ok((e, _))) => commands.entity(e).despawn(),
         (false, Err(_)) => {}
@@ -311,7 +326,7 @@ pub(crate) fn apply_atmosphere(
         // Distance fog stays on at every quality: it costs a few ALU ops per pixel, but adding/removing
         // `DistanceFog` flips `MeshPipelineKey::DISTANCE_FOG` and recompiles every mesh pipeline (a multi-second
         // frozen frame on iPhone 11 when the governor reached `fog off` mid-game). `Off` drops the volumetric part.
-        ec.insert(DistanceFog { color: atm.fog_color, falloff: FogFalloff::Exponential { density: atm.fog_density }, ..default() });
+        ec.insert(DistanceFog { color: fog_color, falloff: FogFalloff::Exponential { density: fog_density }, ..default() });
         if fog_q == FogQuality::Off {
             ec.remove::<(VolumetricFog, NightFog)>();
             continue;
@@ -325,10 +340,12 @@ pub(crate) fn apply_atmosphere(
             // scattering(0.3) × beam; Bevy applies no phase function to local lights, ours does (≈1/4π).
             ec.insert(NightFog {
                 albedo: Color::WHITE,
-                density: atm.volumetric_density,
+                density: volumetric_density,
                 base_height: atm.fog_height.unwrap_or(1.0e4),
                 height_falloff: if atm.fog_height.is_some() { atm.fog_falloff.max(0.0) } else { 0.0 },
-                ambient_intensity: 0.0,
+                // fog and snow light the air itself (ambient in-scatter); clear nights and rain do not
+                ambient: atm.ambient,
+                ambient_intensity: atm.ambient_brightness * (look.brighten - 1.0).max(0.0) * 0.5,
                 max_distance: 60.0,
                 noise: 0.4,
                 sun_scale: atm.beam * 0.3,

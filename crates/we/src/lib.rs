@@ -39,6 +39,7 @@ mod snapshot;
 mod sound;
 mod walker;
 mod water;
+mod weather;
 mod web;
 mod world;
 
@@ -52,6 +53,7 @@ pub use sound::{SoundKind, Sounds, Synth};
 pub use walker::{Flashlight, WalkInput, Walker, WalkerCamera};
 pub use water::Water;
 pub use ocean::{Ocean, OceanWaves, Sky};
+pub use weather::{Fire, Weather, WeatherKind};
 pub use world::{Atmosphere, Collider, Heightfield, Rng, Terrain, WalkArea, moonlight};
 pub use we_physics::{Body, Gravity, Kick, PhysMaterial, PhysError, Pin, Shape, Velocity, Wind};
 /// Reflective surfaces and the memoized lighting cache (`we-probes`): one component each on a `Mesh3d` entity.
@@ -70,6 +72,7 @@ pub mod advanced {
     pub use we_physics::xpbd::{SoftBody, SoftKind};
     pub use we_light::{PlanarMirror, ReflectionQuality};
     pub use we_light::ocean::{OceanQuality, OceanStats, Wave, displace};
+    pub use we_light::weather::{FireLight, FogLook, WeatherCamera, WeatherGround, WeatherPlugin, WeatherQuality, WeatherStats};
     pub use we_probes::{ProbeIgnore, ProbeSettings, ProbeSky, ProbeStats, SurfaceMaterial};
 }
 
@@ -269,7 +272,7 @@ impl Plugin for WeRuntimePlugin {
             app.insert_resource(bevy::time::TimeUpdateStrategy::ManualDuration(dt));
         }
         // Low-res volumetric fog pass (we-light): the default for the `fog` quality knob.
-        app.add_plugins((we_light::NightFogPlugin, we_light::webfix::WebGpuMemoryPlugin, water::WaterFacadePlugin, ocean::OceanFacadePlugin));
+        app.add_plugins((we_light::NightFogPlugin, we_light::webfix::WebGpuMemoryPlugin, water::WaterFacadePlugin, ocean::OceanFacadePlugin, weather::WeatherFacadePlugin));
         // Mirrors / chrome / glass + the probe cache (budgeted by the governor's `reflections` knob).
         app.add_plugins(we_probes::WeProbesPlugin);
         // GPU stage markers (`gpu_passes_ms`): "after shadows" also after the cluster shadow pass.

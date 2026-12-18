@@ -19,6 +19,8 @@ pub enum WeError {
     Snapshot { detail: String },
     /// [`crate::WePlugins::tune_quality`] left the device profile invalid.
     BadQualityTuning { profile: String, detail: String },
+    /// Warning: more visible [`crate::Fire`]s than the effects budget draws; the far ones have a light but no flames.
+    FireBudget { fires: u32, drawn: u32, quality: String },
     /// Warning: a pose put the camera inside a [`crate::Collider`] footprint; the camera was moved out.
     PoseInCollider { pose: String, moved_m: f32, at: [f32; 2] },
 }
@@ -34,6 +36,7 @@ impl WeError {
             WeError::Snapshot { .. } => "WE-0704",
             WeError::PoseInCollider { .. } => "WE-0706",
             WeError::BadQualityTuning { .. } => "WE-0708",
+            WeError::FireBudget { .. } => "WE-0709",
         }
     }
 
@@ -47,6 +50,7 @@ impl WeError {
             WeError::Snapshot { .. } => "Screenshot readback failed; retry with a smaller ?w=&h=, check `we run` errors for GPU validation (WE-0006).",
             WeError::PoseInCollider { .. } => HINT_0706,
             WeError::BadQualityTuning { .. } => HINT_0708,
+            WeError::FireBudget { .. } => HINT_0709,
         }
     }
 }
@@ -61,6 +65,7 @@ impl fmt::Display for WeError {
             WeError::SceneTimeout { seconds, pending } => write!(f, "{} scene not ready after {seconds:.0} s; pending: {}", self.code(), pending.join(", ")),
             WeError::Snapshot { detail } => write!(f, "{} snapshot failed: {detail}", self.code()),
             WeError::BadQualityTuning { profile, detail } => write!(f, "{} tune_quality left profile '{profile}' invalid (the stock profile is used): {detail}", self.code()),
+            WeError::FireBudget { fires, drawn, quality } => write!(f, "{} {fires} fires, {drawn} drawn with flames at effects quality '{quality}'", self.code()),
             WeError::PoseInCollider { pose, moved_m, at } => write!(
                 f,
                 "{} pose '{pose}': the eye was inside a Collider footprint; moved {moved_m:.2} m out to ({:.1}, {:.1})",
@@ -76,6 +81,7 @@ impl std::error::Error for WeError {}
 
 pub(crate) const HINT_0516: &str = "A page (`<mesh>.L<n>.weclp`) or full texture (`<tex>.full.wetex` and its KTX2) that `we build` wrote next to the asset is missing from dist or corrupt: rebuild with `we build web` (dist must come from one build), check the server serves every file in dist/assets; the asset keeps drawing at its coarser level. `we build web --no-stream` ships whole files instead.";
 pub(crate) const HINT_0706: &str = "Move the pose (or the tree/rock/wall) so the eye stands clear of every Collider: the tour and snapshots now shift the eye out by itself, but the view is not the one you wrote. Poses more than 3 m above the ground are not checked (colliders are vertical extrusions).";
+pub(crate) const HINT_0709: &str = "Only the fires nearest the camera get flames, embers and smoke: 8 at effects quality high, 4 at medium, 2 at low (governor knob `effects`, `we run` -> `scene.weather {fires, fires_drawn, quality}`); the others keep their light. Spawn fewer `Fire`s at once (despawn or hide the far ones with `Visibility::Hidden`), or start the device higher with `tune_quality(|p, _| { p.start_effects(FogQuality::High); })` if its GPU budget allows.";
 pub(crate) const HINT_0708: &str = "Edit the profile with its helpers (`keep_last`, `min_fog`, `drop_knob`, `start_at`): they keep every rung degrading its knob. A hand-written `p.ladder` must lower one knob per rung, each rung below the previous value of that knob and inside `p.knobs` ranges; `detail` names the first bad rung.";
 
 /// Sends a non-fatal warning to the page report (`we run` lists it in `errors[]` with its code; the run goes on).

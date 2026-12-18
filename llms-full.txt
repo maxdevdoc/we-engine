@@ -147,6 +147,23 @@ fn populate(mut commands: Commands, ground: Res<Heightfield>, assets: Res<AssetS
   `reflections` (High/Medium/Low → ocean high/medium/low); pin `?ocean=high|medium|low`, fine `oceangrid= oceanwaves=
   oceandetail= foam=0|1 rays= spray=`; report `scene.ocean {quality, vertices, triangles, waves, detail, amplitude_m}`.
   Looks best on an `Hdr` camera with `Bloom` (`WalkerCamera`, see spikes/ocean). Demo: `spikes/ocean` (`?preset=storm|moon|golden`).
+- Weather and fire (docs/decisions/0032-weather-fire.md): `commands.insert_resource(Weather::rain(0.7))` — a resource,
+  default `Weather::clear()`; also `Weather::fog(i)`, `Weather::snow(i)`, `.with_wind(x, z)` (m/s); fields `kind` (`we::WeatherKind`),
+  `intensity` 0..1, `wind`; change it any time (`*weather = Weather::snow(0.5)`). Rain streaks and snowflakes follow the camera, are
+  lit by the moon, the ambient light, the flashlight cone and fires, and sink into the same fog as the scene; rain makes splashes on
+  the `Heightfield` and rings on `Water`. The fog follows the weather (your `Atmosphere` × the weather: at intensity 1 distance fog
+  ×6 for fog, ×3.5 snow, ×2.5 rain; snow and fog brighten it). No occlusion: it also rains under roofs and trees.
+  `commands.spawn((Fire::campfire(), Transform::from_xyz(x, ground.height(x, z), z)))` = flames, embers, smoke and a flickering warm
+  `PointLight` with a shadow, at the entity (its base; logs and stones are your meshes). `Fire::torch()`, `Fire::scaled(2.0)`; fields
+  `size, height, intensity` (0 = out: no flames, no light, the smoke stays), `tint, color, light` (lumens), `light_range, shadows,
+  flicker, smoke, embers`. Wind leans the flames and carries the smoke. Everything is one render pipeline without textures (WebKit
+  cold load: one pipeline more) and one pass after the fog; flames glow more on an `Hdr` camera with `Bloom`, and work without.
+  Quality: governor knob `effects` (`high|medium|low|off` = particle counts ×1 / ×0.5 / ×0.25 / none; fires drawn 8 / 4 / 2 / 0,
+  splashes off at low; iphone-11 and android-mid start at medium); `?fx=off|low|medium|high` pins it, `?knobs=…,fx:low`;
+  no built-in ladder steps it (in a rainy game: `p.insert_step(1, Step::Effects(FogQuality::Low))` in `tune_quality`).
+  Report `scene.weather {kind, intensity, quality, particles, draws, fires, fires_drawn}`; warning WE-0709 = more fires than the
+  budget draws. The shadowed light is the expensive part of a fire (a point-light shadow: knob `point_shadows`), not the flames:
+  `Fire { shadows: false, ..Fire::campfire() }` for the second and third fire. Demo: `spikes/weather` (`?weather=rain|snow|fog`).
 - Own components/resources: `#[derive(Component)]`, `#[derive(Resource)]` work (the template's Cargo.toml lists
   `bevy` without features for the derive paths; keep that line). `DetectChanges` (`is_added()`, `is_changed()`) is in the prelude.
 - Sound (cargo feature `audio` of `we`): `Res<Sounds>` -> `sounds.ambient(SoundKind::Wind, 0.3)`, `.at(kind, pos, vol)`
@@ -199,7 +216,7 @@ fn populate(mut commands: Commands, ground: Res<Heightfield>, assets: Res<AssetS
 ### What WePlugins does for you
 WeCompatPlugin (first) -> DefaultPlugins on canvas `#we` (assets from `web/assets/` = `dist/assets/`) ->
 cluster runtime -> QualityPlugin(profile: GPU timestamps, governor stepping resolution scale, cluster LOD px,
-shadow map size/cascades, point-light shadows (count, cube size), shadow filter, MSAA, fog quality, reflections, upscaler) -> PhysicsPlugin (Rapier rigid + XPBD deformables, fixed
+shadow map size/cascades, point-light shadows (count, cube size), shadow filter, MSAA, fog quality, reflections, weather/fire particles, upscaler) -> PhysicsPlugin (Rapier rigid + XPBD deformables, fixed
 step, knobs from the profile's `physics:` section: step_hz, substeps, solver_iterations, max_deformables,
 freeze_distance; CPU governor) -> runtime (walker, atmosphere, poses, report, snapshots). Physics starts at
 scene-ready; snapshots run it deterministically to `?simt=4` s first.
@@ -240,7 +257,7 @@ fn tune(p: &mut DeviceProfile, cfg: &RunConfig) {
     // also: p.drop_knob(Knob::Msaa) (never give it up), or write p.ladder / p.start by hand (WE-0708 if invalid)
 }
 ```
-Knobs: `Resolution, ClusterLod, ShadowMapSize, ShadowCascades, Fog, Msaa, Reflections, PointShadows, PointShadowSize, ShadowFilter`
+Knobs: `Resolution, ClusterLod, ShadowMapSize, ShadowCascades, Fog, Msaa, Reflections, PointShadows, PointShadowSize, ShadowFilter, Effects`
 (`p.start_shadow_filter(ShadowFilter::Hardware2x2)` starts with hard shadow edges; `drop_knob(Knob::ShadowFilter)` keeps them soft). Read the result in
 `we run`: `governor.ladder`, `governor.start_level`, `governor.decisions`.
 Knobs that would recompile pipelines never change after scene-ready: MSAA is decided at the loading veil (scene-ready
@@ -248,7 +265,7 @@ waits for the rebuild; iPhone profiles start with TAA, MSAA off) and fog `off` k
 
 ### Page flags (`we run --query 'k=v&..'`; native `cargo run -- --k v`)
 `pose=<name>` pin camera (controls off, fixed 60 Hz virtual time) · `snapshot=1` capture PNG at `w=640&h=360` ·
-`profile=<id>` · `gov=0` · `level=N` start rung · `knobs=res:0.75,lod:2,shadow:1024,casc:2,fog:medium,msaa:4,refl:medium,pshadow:2,psize:1024,sfilter:gauss|hw`
+`profile=<id>` · `gov=0` · `level=N` start rung · `knobs=res:0.75,lod:2,shadow:1024,casc:2,fog:medium,msaa:4,refl:medium,pshadow:2,psize:1024,sfilter:gauss|hw,fx:high`
 (pin quality knobs, any subset; snapshots honour them) · `phys=hz:60,sub:6,it:3,def:4,freeze:40` · `texfmt=astc|bc7|etc2|rgba` ·
 `emu=828x1792` (canvas of a phone's physical pixels) · `scale=0.5` pin the internal resolution · `upscale=off|taa`
 (temporal upscaling; also `knobs=…,up:taa`) · `shadowcache=0` draw every shadow caster every frame (A/B) · `hiz=0|1|auto` occlusion culling of clusters (default auto) · `passes=1` · `frames=600` frames sampled after the scene is ready ·
@@ -309,7 +326,7 @@ WE-09xx physics (0900 bad PhysMaterial, 0901 Body without shape, 0902 deformable
 warnings 0904 deformable budget, 0905 physics over CPU budget, 0906 fell out, 0907 unstable reset, 0908 mesh not loaded) ·
 WE-07xx game runtime (0700 asset failed to load: run tools/gen-assets.sh; 0701 unknown pose; 0702 unknown
 profile; 0703 scene not ready; 0704 snapshot readback; warning 0706 pose inside a collider; 0707 retired (point-light
-shadows on cluster meshes work now); 0708 tune_quality left an invalid profile) · WE-08xx release build (0800 over the size budget,
+shadows on cluster meshes work now); 0708 tune_quality left an invalid profile; warning 0709 more fires than the effects budget draws) · WE-08xx release build (0800 over the size budget,
 0801 wasm-opt missing). Full table with hints: docs/errors.md.
 
 ### Other commands
@@ -433,6 +450,12 @@ measure one view, `--query 'gov=0'` to see the cost without the governor, `--que
   chrome and glass reflect only the sky. Wait for `scene.probes.converged` before judging the look (snapshots
   wait for it). Moving props get `we::advanced::ProbeIgnore` (else every move re-traces the room).
   The facade spike with numbers: `spikes/reflect` (docs/decisions/0011-reflections.md).
+- **Weather and fire**: `commands.insert_resource(Weather::rain(0.7))` (or `Weather::snow(i)`, `Weather::fog(i)`,
+  `Weather::clear()`; `.with_wind(x, z)`); change it at any time through `ResMut<Weather>`. A camp fire is one
+  component: `commands.spawn((Fire::campfire(), Transform::from_xyz(x, ground.height(x, z), z)))` (flames, embers,
+  smoke, a flickering shadowed light; the logs are your meshes). Fog follows the weather on top of your `Atmosphere`.
+  `scene.weather` in `we run` says what was drawn; on a phone check `scene.weather.quality` (the `effects` knob) and
+  keep the number of fires with `shadows: true` at the profile's `point_shadows` (iphone-11: 1). Full example below.
 - **Your own numbers in the report**: `fn s(mut r: ResMut<SceneReport>) { r.set("doors", 3); }` → `scene.doors`.
 - **Your own flags**: `Res<RunConfig>`, `cfg.get("weather")` reads `?weather=rain` (native: `--weather rain`).
 - **New pose**: add to `PoseCatalog` and to `[package.metadata.we] poses` in Cargo.toml. Poses that depend on the
@@ -507,6 +530,55 @@ fn numbers(cfg: Res<RunConfig>, mut report: ResMut<SceneReport>, mut gravity: Re
         gravity.0 = Vec3::new(0.0, -1.62, 0.0); // `?moon=1`
     }
     report.set("doors", 3); // -> `scene.doors` in `we run`
+}
+```
+
+A night camp with weather (complete file; keys 1-4 change the weather, E puts the fire out or lights it):
+```rust
+use we::advanced::{DeviceProfile, FogQuality, Step};
+use we::prelude::*;
+fn main() {
+    App::new()
+        .add_plugins(WePlugins::new("Night camp").tune_quality(tune))
+        .insert_resource(PoseCatalog::new().ground_pose("camp", [0.0, 6.0], [3.0, 0.0]))
+        .insert_resource(Weather::rain(0.6).with_wind(2.0, 0.5))
+        .add_systems(Startup, setup)
+        .add_systems(Update, (camp.run_if(resource_added::<Heightfield>), keys))
+        .run();
+}
+/// Rain is this game's look: give particles up early when the device is over budget, never completely.
+fn tune(p: &mut DeviceProfile, _cfg: &RunConfig) {
+    p.insert_step(1, Step::Effects(FogQuality::Medium)).insert_step(4, Step::Effects(FogQuality::Low));
+}
+fn setup(mut commands: Commands, assets: Res<AssetServer>) {
+    commands.spawn((ClusterMesh(assets.load("terrain-1.wecl")), Terrain));
+    commands.spawn(moonlight(Vec3::new(-0.35, -1.0, -0.5), 1200.0));
+    commands.spawn(Walker::at(0.0, 6.0));
+}
+fn camp(mut commands: Commands, ground: Res<Heightfield>) {
+    // the fire's base stands on the ground; its light casts shadows
+    commands.spawn((Fire::campfire(), Transform::from_xyz(3.0, ground.height(3.0, 0.0), 0.0)));
+    // a torch on a pole: small, no shadow, no smoke
+    commands.spawn((Fire { smoke: 0.0, ..Fire::torch() }, Transform::from_xyz(-2.0, ground.height(-2.0, 1.0) + 1.6, 1.0)));
+    // rain rings appear on water, splashes on the ground around the player
+    commands.spawn((Water::new(30.0, 30.0), Transform::from_xyz(-25.0, ground.height(-25.0, -25.0) + 1.0, -25.0)));
+}
+fn keys(keys: Res<ButtonInput<KeyCode>>, mut weather: ResMut<Weather>, mut fires: Query<&mut Fire>) {
+    let wind = weather.wind;
+    if keys.just_pressed(KeyCode::Digit1) {
+        *weather = Weather::clear();
+    } else if keys.just_pressed(KeyCode::Digit2) {
+        *weather = Weather::rain(0.8).with_wind(wind.x, wind.y);
+    } else if keys.just_pressed(KeyCode::Digit3) {
+        *weather = Weather::snow(0.6);
+    } else if keys.just_pressed(KeyCode::Digit4) {
+        *weather = Weather::fog(0.5);
+    }
+    if keys.just_pressed(KeyCode::KeyE) {
+        for mut fire in &mut fires {
+            fire.intensity = if fire.intensity > 0.0 { 0.0 } else { 1.0 }; // 0 = out: no flames, no light, smoke stays
+        }
+    }
 }
 ```
 
@@ -585,7 +657,7 @@ Every ```rust block in llms.txt and this guide is a complete file and is compile
 editing llms.txt, this guide, docs/errors.md, docs/formats/*.md or the prelude, run `we docs` and commit
 `llms-full.txt` (CI: `we docs --check`, WE-0112 when stale).
 
-# Part 3. API: `use we::prelude::*;` (113 names; generated from the sources)
+# Part 3. API: `use we::prelude::*;` (115 names; generated from the sources)
 
 Engine items with their doc comments, derives, public fields, inherent methods and trait impls.
 Private fields are omitted (build such structs with their constructors or `..default()`).
@@ -693,6 +765,8 @@ pub enum WeError {
     Snapshot { detail: String },
     /// [`crate::WePlugins::tune_quality`] left the device profile invalid.
     BadQualityTuning { profile: String, detail: String },
+    /// Warning: more visible [`crate::Fire`]s than the effects budget draws; the far ones have a light but no flames.
+    FireBudget { fires: u32, drawn: u32, quality: String },
     /// Warning: a pose put the camera inside a [`crate::Collider`] footprint; the camera was moved out.
     PoseInCollider { pose: String, moved_m: f32, at: [f32; 2] },
 }
@@ -1070,6 +1144,70 @@ impl Sky {
     pub fn golden() -> Sky;
 }
 // impl Default for Sky
+```
+
+### we: weather (rain, snow, fog) and fire (decision 0032)
+
+```rust
+// crates/we-light/src/weather.rs
+/// A fire: flames, embers and smoke at the entity's position (its base on the ground), plus a flickering
+/// point light. `commands.spawn((Fire::campfire(), Transform::from_xyz(x, ground, z)))`.
+#[derive(Component, Clone, Debug, PartialEq, Reflect)]
+pub struct Fire {
+    /// Radius of the burning base, m.
+    pub size: f32,
+    /// Flame height, m.
+    pub height: f32,
+    /// Brightness of the flames, the embers and the light (1 = a camp fire at night; 0 = out: only smoke).
+    pub intensity: f32,
+    /// Flame tint (white = the natural red → yellow ramp).
+    pub tint: Color,
+    /// Colour of the light.
+    pub color: Color,
+    /// Power of the light in lumens at `intensity` 1 (Bevy `PointLight::intensity`); 0 = flames only.
+    pub light: f32,
+    pub light_range: f32,
+    /// The light casts shadows (the device profile decides how many point lights really do).
+    pub shadows: bool,
+    /// Flicker depth of the light, 0..1.
+    pub flicker: f32,
+    /// Smoke amount, 0..1.
+    pub smoke: f32,
+    /// Flying sparks, 0..1.
+    pub embers: f32,
+}
+impl Fire {
+    /// A camp fire: 0.7 m across, flames about a metre high, warm light for ~15 m with shadows.
+    pub fn campfire() -> Fire;
+    /// A torch or a brazier flame: small, little smoke, no shadow.
+    pub fn torch() -> Fire;
+    /// A fire `scale` times the camp fire (2.0 = a bonfire).
+    pub fn scaled(scale: f32) -> Fire;
+}
+// impl Default for Fire
+
+// crates/we-light/src/weather.rs
+/// The weather around the player (resource; change it any time, e.g. `*weather = Weather::rain(0.7)`).
+#[derive(Resource, Clone, Copy, Debug, PartialEq, Reflect)]
+pub struct Weather {
+    pub kind: WeatherKind,
+    /// 0..1: drizzle → downpour, a few flakes → heavy snowfall, haze → thick fog.
+    pub intensity: f32,
+    /// Wind over the ground (x, z), m/s: slants the rain, carries snow and smoke, leans flames.
+    pub wind: Vec2,
+}
+impl Weather {
+    pub fn clear() -> Weather;
+    pub fn fog(intensity: f32) -> Weather;
+    pub fn rain(intensity: f32) -> Weather;
+    pub fn snow(intensity: f32) -> Weather;
+    /// The same weather with this wind (x, z in m/s).
+    pub fn with_wind(self, x: f32, z: f32) -> Weather;
+    /// Fog per weather: rain greys the air and thickens it a little, snow brightens it (flakes scatter
+    /// light) and shortens the view, fog does both strongly. `Clear` leaves the fog as the game set it.
+    pub fn fog_look(&self) -> FogLook;
+}
+// impl Default for Weather
 ```
 
 ### we: physics (materials, rigid + deformable bodies, cloth)
@@ -1567,6 +1705,7 @@ Source of truth: `crates/we-quality/src/codes.rs` (mirrored in the CLI registry;
 | **WE-0706** | Pose eye inside a Collider (warning; moved out) | Move the pose (or the tree/rock/wall) so the eye stands clear of every Collider: the tour and snapshots now shift the eye out by itself, but the view is not the one you wrote. Poses more than 3 m above the ground are not checked (colliders are vertical extrusions). |
 | **WE-0707** | Retired: PointLight shadows on cluster meshes (no longer emitted) | Retired in ADR 0023: cluster meshes now cast into and receive PointLight (cube) shadows, so this warning is gone and the code is never reused. Shadowed point lights are budgeted per profile (governor knobs `point_shadows` = how many of the lamps nearest the camera keep shadows, `point_shadow_size` = cube face size); a static lamp with static casters is cached (no per-frame redraw). |
 | **WE-0708** | WePlugins::tune_quality made the device profile invalid | Edit the profile with its helpers (`keep_last`, `min_fog`, `drop_knob`, `start_at`): they keep every rung degrading its knob. A hand-written `p.ladder` must lower one knob per rung, each rung below the previous value of that knob and inside `p.knobs` ranges; `detail` names the first bad rung. |
+| **WE-0709** | More fires than the effects budget draws (warning) | Only the fires nearest the camera get flames, embers and smoke: 8 at effects quality high, 4 at medium, 2 at low (governor knob `effects`, `we run` -> `scene.weather {fires, fires_drawn, quality}`); the others keep their light. Spawn fewer `Fire`s at once (despawn or hide the far ones with `Visibility::Hidden`), or start the device higher with `tune_quality(|p, _| { p.start_effects(FogQuality::High); })` if its GPU budget allows. |
 
 ### Physics (`we-physics`, materials and bodies)
 

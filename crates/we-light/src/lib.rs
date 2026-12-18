@@ -10,6 +10,8 @@
 //!   cheap analytic sky reflection, procedural ripples, Fresnel.
 //! * [`ocean`] — open sea (Gerstner grid around the camera, foam, light through crests) and a dramatic
 //!   sky (clouds lit from behind, rays, sun/moon): decision 0019.
+//! * [`weather`] — rain, snow, splashes and camp fires (flames, embers, smoke, flickering light) in one
+//!   particle pipeline, fogged and lit like the scene: decision 0032.
 //! * [`bake`] — deterministic offline CPU baker: sky visibility (AO) + one bounce into lightmaps that
 //!   Bevy's `Lightmap` component consumes at runtime.
 //! * [`Flashlight`] — a spot light with a budgeted shadow map and optional cookie.
@@ -24,12 +26,14 @@ pub mod fog;
 pub mod mirror;
 pub mod ocean;
 pub mod water;
+pub mod weather;
 pub mod webfix;
 
 pub use fog::{NightFog, NightFogPlugin};
 pub use mirror::{PlanarMirror, PlanarMirrorPlugin, MIRROR_LAYER};
 pub use water::Water;
 pub use ocean::{Ocean, OceanPlugin, OceanQuality, OceanWaves, Sky};
+pub use weather::{Fire, FireLight, Weather, WeatherCamera, WeatherGround, WeatherKind, WeatherPlugin, WeatherQuality, WeatherStats};
 
 /// How shadow maps are filtered (per camera in Bevy; we apply it to every 3D camera).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Reflect)]

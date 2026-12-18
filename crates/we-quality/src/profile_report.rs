@@ -119,7 +119,7 @@ fn fmt_num(x: f32) -> String {
 /// (page flag `?knobs=`).
 pub fn knobs_query(k: &Knobs) -> String {
     format!(
-        "res:{},lod:{},shadow:{},casc:{},fog:{},msaa:{},refl:{},pshadow:{},psize:{},sfilter:{}{}",
+        "res:{},lod:{},shadow:{},casc:{},fog:{},msaa:{},refl:{},pshadow:{},psize:{},sfilter:{},fx:{}{}",
         fmt_num(k.resolution_scale),
         fmt_num(k.cluster_lod_px),
         k.shadow_map_size,
@@ -130,6 +130,7 @@ pub fn knobs_query(k: &Knobs) -> String {
         k.point_shadows,
         k.point_shadow_size,
         k.shadow_filter.as_str(),
+        k.effects.as_str(),
         if k.upscale == crate::profile::Upscale::Off { String::new() } else { format!(",up:{}", k.upscale.as_str()) }
     )
 }
@@ -153,8 +154,9 @@ pub fn parse_knobs(s: &str, base: &Knobs) -> Result<Knobs, String> {
             "pshadow" => k.point_shadows = u()?.min(8),
             "psize" => k.point_shadow_size = u()?.clamp(128, 4096),
             "sfilter" => k.shadow_filter = ShadowFilter::parse(v).ok_or_else(|| format!("knobs: sfilter:{v} (hw|gauss)"))?,
+            "fx" => k.effects = q()?,
             "up" => k.upscale = crate::profile::Upscale::parse(v).ok_or_else(|| format!("knobs: up:{v} (off|taa)"))?,
-            _ => return Err(format!("knobs: unknown key '{key}' (res lod shadow casc fog msaa refl pshadow psize sfilter up)")),
+            _ => return Err(format!("knobs: unknown key '{key}' (res lod shadow casc fog msaa refl pshadow psize sfilter fx up)")),
         }
     }
     Ok(k)
@@ -754,7 +756,7 @@ mod tests {
         // iphone-15 starts with TAA.
         let p = DeviceProfile::load("iphone-15").unwrap();
         let q = knobs_query(&p.start);
-        assert_eq!(q, "res:0.67,lod:1.5,shadow:2048,casc:3,fog:high,msaa:4,refl:medium,pshadow:2,psize:1024,sfilter:hw,up:taa");
+        assert_eq!(q, "res:0.67,lod:1.5,shadow:2048,casc:3,fog:high,msaa:4,refl:medium,pshadow:2,psize:1024,sfilter:hw,fx:high,up:taa");
         assert_eq!(parse_knobs(&q, &max_knobs()).unwrap(), p.start);
         let partial = parse_knobs("fog:off,res:0.5", &p.start).unwrap();
         assert_eq!((partial.fog, partial.resolution_scale, partial.msaa), (FogQuality::Off, 0.5, 4));
