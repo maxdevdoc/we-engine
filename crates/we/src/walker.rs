@@ -87,6 +87,8 @@ pub struct WalkInput {
     pub toggle_flashlight: bool,
     /// Touch controls are in use.
     pub touch: bool,
+    /// Jump pressed this frame (Space / the touch jump button; used by [`crate::ThirdPerson`]).
+    pub jump: bool,
 }
 
 /// Frames a new [`WalkerCamera`] has existed without rendering (see [`start_walker_camera`]).
@@ -226,6 +228,7 @@ pub(crate) fn read_input(
         run: keys.pressed(KeyCode::ShiftLeft) || keys.pressed(KeyCode::ShiftRight) || touch_mv.length() > 0.95,
         toggle_flashlight: keys.just_pressed(KeyCode::KeyF) || t[4] > 0.0,
         touch: t[5] > 0.0,
+        jump: keys.just_pressed(KeyCode::Space) || t.get(6).is_some_and(|v| *v > 0.0),
     };
 }
 

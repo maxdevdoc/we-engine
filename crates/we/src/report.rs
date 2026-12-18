@@ -28,6 +28,11 @@ impl SceneReport {
     }
 }
 
+/// Files other than cluster meshes that scene-ready waits for (character models): paths still loading, rewritten
+/// every frame by their owner.
+#[derive(Resource, Default)]
+pub(crate) struct ExtraLoads(pub(crate) Vec<String>);
+
 #[derive(Resource, Default)]
 pub(crate) struct Probe {
     first_frame_ms: Option<f64>,
@@ -313,7 +318,7 @@ pub(crate) fn track_ready(
     probes: Option<Res<we_probes::ProbeStats>>,
     (mut gov, cfg, pipes, sstats): (ResMut<QualityGovernor>, Res<RunConfig>, Res<crate::snapshot::PipelineStats>, Res<StreamStats>),
     atlases: Option<Res<we_clusters_bevy::ImpostorAtlases>>,
-    (terrain, ground): (Query<(), With<crate::world::Terrain>>, Option<Res<crate::world::Heightfield>>),
+    (terrain, ground, extra): (Query<(), With<crate::world::Terrain>>, Option<Res<crate::world::Heightfield>>, Res<ExtraLoads>),
     mut frames: Local<u32>,
     mut gate: Local<ReadyGate>,
     mut msaa_seen: Local<(u32, u32)>,
@@ -356,6 +361,7 @@ pub(crate) fn track_ready(
             _ => pending.push(m.0.path().map(|x| x.to_string()).unwrap_or_default()),
         }
     }
+    pending.extend(extra.0.iter().cloned());
     if !pending.is_empty() {
         frame.pending = true;
         gate.step(frame, ground.is_some());

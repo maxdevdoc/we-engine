@@ -21,7 +21,7 @@ pub(crate) struct FootprintCollider(ColliderHandle);
 
 /// The walker's kinematic capsule.
 #[derive(Component)]
-pub(crate) struct WalkerBody(RigidBodyHandle);
+pub(crate) struct WalkerBody(pub(crate) RigidBodyHandle);
 
 pub(crate) fn plugin(app: &mut App, cfg: &RunConfig) {
     let mut clock = PhysicsClock { running: false, ..default() };

@@ -6,6 +6,7 @@
 
 #![allow(clippy::chunks_exact_to_as_chunks)]
 
+pub mod character;
 pub mod cut;
 pub mod dag;
 pub mod foliage;

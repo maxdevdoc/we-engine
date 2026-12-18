@@ -10,7 +10,10 @@
 //! we-cluster heightfield terrain.wecl...   (<stem>.wehf: the walkable height grid, decision 0026)
 //! we-cluster tex <in.png|jpg>... -o <dir/stem> --kind color|normal|data [--size N] [--quality 1]
 //! we-cluster texgen --preset bark[,leaf...] -o <dir> --name <stem> [--size 512] [--seed 1] [--png]
+//! we-cluster character body.gltf [more.gltf...] --clips lib.glb[,lib2.glb] --keep Idle_Loop,Walk_Loop -o <dir/stem.glb>
 //! ```
+//! `character`: skinned meshes + an animation library -> one `.glb` (one skeleton, only the kept clips, retargeted
+//! by joint name) + `<stem>.<material>.base|normal|orm.wetex` for the facade's `Character` (see `character.rs`).
 //! Textures: `build` carries the glTF materials' textures through (`<out>.base|normal|orm|emissive.wetex`
 //! next to the `.wecl`, one array layer per material slot; `--max-texture 2048`, `--no-textures`);
 //! `gen --texgen bark,leaf [--tex-size 512] [--uv-scale 1] [--triplanar]` gives a generated mesh
@@ -41,6 +44,10 @@ const USAGE: &str = "usage:
   we-cluster heightfield <terrain.wecl>... writes <stem>.wehf (height grid; `gen --kind terrain` and `build --heightfield` do it too)
   we-cluster tex <in.png|in.jpg>... -o <dir/stem> --kind color|normal|data [--size N] [--quality 0..4]
   we-cluster texgen --preset bark|rock|ground|leaf|needles|planks[,...] -o <dir> --name <stem> [--size 512] [--seed 1] [--png]
+  we-cluster character <body.gltf|glb> [<more meshes>...] --clips <lib.glb>[,<lib2.glb>] [--keep Idle_Loop,Walk_Loop,...] -o <dir/stem.glb>
+         [--head-from <fullbody.gltf>] [--head-joints Head,neck_01] [--translate root,pelvis] [--fps 30] [--max-texture 1024] [--no-textures]
+         [--tint <material>=<rrggbb>]... (multiplies that material's base colour: grey hair/brow textures)
+         skinned glTF + animation library -> one .glb for `Character` (first file = skeleton; clips retargeted by joint name)
 TERRAIN (build): [--heightfield]
 TEXTURES (build/gen): [--max-texture 2048] [--no-textures] [--texgen preset,...] [--tex-size 512] [--uv-scale 1] [--triplanar] [--quality 1]
 FOLIAGE: [--foliage <name-glob>] [--no-foliage] [--no-impostor] [--foliage-error 0.2] [--impostor-grid 8] [--impostor-tile 128] [--max-card-radius 0.05]
@@ -324,6 +331,40 @@ fn run() -> Result<(), String> {
             let stem = out.file_name().and_then(|s| s.to_str()).ok_or("bad -o")?.to_string();
             tex::write_wetex(out_dir(&out), &stem, kind, &layers, &tex_options(&a)?)?
         }
+        "character" => {
+            let out = PathBuf::from(a.get("-o").ok_or("missing -o <dir/stem.glb>")?);
+            let list = |k: &str| a.get(k).map(|v| v.split(',').filter(|s| !s.is_empty()).map(str::to_string).collect::<Vec<_>>());
+            let d = we_cluster::character::CharacterOptions::default();
+            let opts = we_cluster::character::CharacterOptions {
+                meshes: a.pos[1..].iter().map(PathBuf::from).collect(),
+                head_from: a.get("--head-from").map(PathBuf::from),
+                head_joints: list("--head-joints").unwrap_or(d.head_joints),
+                clip_files: list("--clips").unwrap_or_default().into_iter().map(PathBuf::from).collect(),
+                keep: list("--keep").unwrap_or_default(),
+                translate: list("--translate").unwrap_or(d.translate),
+                fps: a.num("--fps", d.fps)?,
+                tints: a
+                    .flags
+                    .iter()
+                    .filter(|(f, _)| f == "--tint")
+                    .filter_map(|(_, v)| v.as_deref())
+                    .map(|v| {
+                        // name=rrggbb (sRGB hex), stored linear
+                        let (name, hex) = v.split_once('=').ok_or(format!("bad --tint '{v}': want <material>=<rrggbb>"))?;
+                        let n = u32::from_str_radix(hex.trim_start_matches('#'), 16).map_err(|_| format!("bad --tint colour '{hex}'"))?;
+                        let ch = |s: u32| tex::srgb_to_linear(((n >> s) & 255) as f32 / 255.0);
+                        Ok((name.to_string(), [ch(16), ch(8), ch(0)]))
+                    })
+                    .collect::<Result<Vec<_>, String>>()?,
+                max_texture: a.num("--max-texture", d.max_texture)?,
+                textures: !a.has("--no-textures"),
+                tex: tex_options(&a)?,
+            };
+            if opts.meshes.is_empty() {
+                return Err(USAGE.into());
+            }
+            we_cluster::character::build_character(&opts, &out)?
+        }
         "texgen" => {
             let dir = PathBuf::from(a.get("-o").ok_or("missing -o <dir>")?);
             let list = presets(a.get("--preset").ok_or("missing --preset")?)?;
@@ -351,7 +392,7 @@ fn run() -> Result<(), String> {
     } else if let Some(b) = result.get("build") {
         println!("generated {} {} tris", result["kind"], result["triangles"]);
         print_human(b);
-    } else if cmd == "gen" || cmd == "bake-impostor" || cmd == "tex" || cmd == "texgen" || cmd == "atlas" || cmd == "heightfield" {
+    } else if cmd == "gen" || cmd == "character" || cmd == "bake-impostor" || cmd == "tex" || cmd == "texgen" || cmd == "atlas" || cmd == "heightfield" {
         println!("{result}");
     } else {
         print_human(&result);

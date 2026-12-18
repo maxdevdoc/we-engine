@@ -1,0 +1,16 @@
+[package]
+name = "character-spike"
+version = "0.0.0"
+edition.workspace = true
+license.workspace = true
+publish = false
+description = "Week 15 demo: an animated third-person character (Character + ThirdPerson) on the walker-template terrain"
+
+# `we build` / `we snapshot` defaults (PoseCatalog names in src/main.rs)
+[package.metadata.we]
+poses = "idle,face,walk,run,jump,sit,behind,wall"
+
+[dependencies]
+we = { path = "../../crates/we", features = ["character"] }
+# no features: lets `#[derive(Resource)]` resolve `bevy::ecs` (versions/features come from `we`)
+bevy = { version = "=0.20.1", default-features = false }

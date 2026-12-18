@@ -76,6 +76,21 @@ measure one view, `--query 'gov=0'` to see the cost without the governor, `--que
   (cluster meshes at a coarser LOD); pair with `WalkArea { min_ground: Some(level + 0.15), .. }`.
 - **Collisions**: `Collider::Circle(r)` / `Collider::Rect(Vec2::new(hx, hz))` on the entity; scale and yaw apply.
   Water: `WalkArea { min_ground: Some(water_level + 0.15), .. }`.
+- **Third-person player**: add `ThirdPerson::default()` to the walker entity
+  (`commands.spawn((Walker::at(x, z), ThirdPerson::default()))`): orbit camera behind a body, same controls, Space
+  to jump. The camera shortens itself in front of terrain, `Collider` footprints and fixed bodies; check it with a
+  `ground_pose` whose player stands with its back to a wall (the snapshot must not show the inside of the wall;
+  `ThirdPerson::camera_distance` is the distance after collisions, for your own `SceneReport` numbers).
+- **Animated character**: `we = { .., features = ["character"] }`, build the model once
+  (`we-cluster character body.gltf --clips library.glb --keep Idle_Loop,Walk_Loop,Jog_Fwd_Loop,Jump_Loop -o web/assets/hero.glb`:
+  skinned mesh files first, the first one's skeleton is kept; clips are retargeted by joint name, so a library made
+  on another body of the same rig works), then `Character::new("hero.glb")` on the walker (player) or on any entity
+  with a `Transform` (NPC: set `speed`, `airborne`, or `play(..)` yourself). Pick clips by the names in the `.glb`
+  (`hero.build.json` / the command's `--json` lists them; WE-0710 lists them too). Feet sliding: set
+  `.speeds(walk, run)` to the ground speed each clip was animated for (stride length / loop seconds). Snapshots:
+  give each pose its state in a system (`c.speed = 2.2; c.seek = Some(0.3);`) while `cfg.pose` is set, and look at
+  the PNG for a T-pose (clips missing), an exploded mesh (wrong skeleton) or a black body (textures missing:
+  the `.wetex` files must sit next to the `.glb`). Full example: llms.txt "A third-person character", `spikes/character`.
 - **Physics**: one material + one body on a mesh entity:
   `commands.spawn((Mesh3d(meshes.add(Cuboid::new(0.7, 0.7, 0.7))), MeshMaterial3d(wood), Transform::from_xyz(0.0, 3.0, 0.0), Body::dynamic(), PhysMaterial::WOOD))`.
   Presets WOOD/STONE/GLASS/RUBBER are rigid; METAL (stiff, plastic: dents) and JELLY (soft, elastic) are
@@ -234,6 +249,7 @@ fn keys(keys: Res<ButtonInput<KeyCode>>, mut weather: ResMut<Weather>, mut fires
 | WE-0700 | a `.wecl` 404'd / failed to parse | `sh tools/gen-assets.sh`, rebuild (`we build web` copies web/ into dist/) |
 | WE-0701 | `?pose=` not in the catalog ~0.5 s after scene-ready | names in `PoseCatalog` and Cargo.toml must match |
 | WE-0706 (warning) | a pose eye stood inside a `Collider` (trunk, wall) and was moved out | move the pose or the object |
+| WE-0710 / 0711 / 0712 (warnings) | `Character`: clip name not in the `.glb` / model without skin or clips / `character` feature off | use a name from `known`, rebuild the model with `we-cluster character .. --keep <clip>`, add the feature |
 | WE-0113 | Cargo.lock out of date after you changed dependencies | run the command in `detail.fix` once |
 | WE-0703 | assets still loading after 90 s | too big or wrong path; check `stages` `assets-loaded` |
 | WE-0308 / 0309 / 0310 | page never requested / served but no JS beacon / engine never started | look at the browser (dialogs, hidden window, locked iPhone); stages `served`, `shell`, `stall {resources}` show how far it got |
@@ -277,6 +293,11 @@ fn keys(keys: Res<ButtonInput<KeyCode>>, mut weather: ResMut<Weather>, mut fires
   resolution, sharpened; MSAA off; removes the fog dither; costs one output-resolution pass). Profile knob
   `upscale`, page flag `?upscale=taa`, decision docs/decisions/0018-shadow-cache-upscale.md.
 - Plain Bevy meshes draw every triangle every frame: keep them small.
+- A `Character` is a plain Bevy skinned mesh: every triangle every frame, in the main pass and in every shadow map
+  that sees it, plus one joint palette per material. Measured on a Mac M1 Pro only (ADR 0033; a 14 K-triangle body
+  with 3 materials): +0.2-0.3 ms CPU, +0.3 ms GPU in Safari, +8 draw calls; nothing was measured on a phone, and a
+  crowd was not tried. It adds two pipelines (skinned main pass, skinned shadow depth) that compile when it first
+  appears: spawn it at startup, behind the loading veil.
 - Physics is CPU: `physics.step_ms` in the report (p50/p95 per frame). Rigid bodies are cheap while asleep;
   each awake deformable costs lattice constraints × substeps; cloth costs per vertex. The profile's `physics:`
   section sets step rate, substeps, active deformables and freeze distance; a CPU governor lowers them when

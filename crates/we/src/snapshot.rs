@@ -69,6 +69,9 @@ impl PoseCatalog {
 pub struct TourState {
     pub active: bool,
     pub t: f32,
+    /// The camera is on a free pose (`PoseCatalog::pose`, absolute eye/target) rather than standing on the ground
+    /// (`ground_pose`): a [`crate::ThirdPerson`] player stays where it was and the camera leaves it.
+    pub free: bool,
 }
 
 #[derive(Resource)]
@@ -184,10 +187,12 @@ pub(crate) fn drive_pose(
             place(&mut w, &mut t, eye, target);
         }
         tour.active = true; // input off
+        tour.free = !p.ground;
         return;
     }
     if !cfg.tour || cat.0.is_empty() {
         tour.active = false;
+        tour.free = false;
         return;
     }
     if !ready.0 {
@@ -202,6 +207,7 @@ pub(crate) fn drive_pose(
             }
         }
         tour.active = false;
+        tour.free = false;
         return;
     }
     tour.active = true;
@@ -216,6 +222,7 @@ pub(crate) fn drive_pose(
     let (e1, t1) = PoseCatalog::resolve(&cat.0[(i + 1) % n], ground.as_deref());
     let (e0, e1) = (clear(&cat.0[i].name, e0), clear(&cat.0[(i + 1) % n].name, e1));
     let (eye, target) = (e0.lerp(e1, f), t0.lerp(t1, f));
+    tour.free = !(cat.0[i].ground && cat.0[(i + 1) % n].ground);
     let eye = match (&ground, cat.0[i].ground && cat.0[(i + 1) % n].ground) {
         (Some(g), true) => Vec3::new(eye.x, g.height(eye.x, eye.z) + 1.65, eye.z),
         _ => eye,

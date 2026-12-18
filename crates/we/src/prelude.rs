@@ -6,6 +6,8 @@ pub use crate::{Profile, RunConfig, WeError, WePlugins, app};
 // --- we: world, walker, poses, report --------------------------------------------------------------------
 pub use crate::{Atmosphere, Collider, Heightfield, Rng, Terrain, WalkArea, Water, moonlight};
 pub use crate::{Flashlight, WalkInput, Walker, WalkerCamera};
+// --- we: third-person player and animated characters (model: cargo feature `character`) -----------------------
+pub use crate::{Character, ThirdPerson};
 pub use crate::{Pose, PoseCatalog, SceneReady, SceneReport, TourState};
 // --- we: open sea + dramatic sky (decision 0019) -------------------------------------------------------------
 pub use crate::{Ocean, OceanWaves, Sky};
