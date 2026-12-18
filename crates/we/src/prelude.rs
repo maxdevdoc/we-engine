@@ -7,7 +7,7 @@ pub use crate::{Profile, RunConfig, WeError, WePlugins, app};
 pub use crate::{Atmosphere, Collider, Heightfield, Rng, Terrain, WalkArea, Water, moonlight};
 pub use crate::{Flashlight, WalkInput, Walker, WalkerCamera};
 // --- we: third-person player and animated characters (model: cargo feature `character`) -----------------------
-pub use crate::{Character, ThirdPerson};
+pub use crate::{ActionPhase, BoneSocket, Character, CharacterEvent, Mover, Prop, ThirdPerson, sweep_hits};
 pub use crate::{Pose, PoseCatalog, SceneReady, SceneReport, TourState};
 // --- we: open sea + dramatic sky (decision 0019) -------------------------------------------------------------
 pub use crate::{Ocean, OceanWaves, Sky};
@@ -27,7 +27,7 @@ pub use bevy::light::{NotShadowCaster, NotShadowReceiver};
 // --- Bevy: app and ECS -----------------------------------------------------------------------------------
 pub use bevy::prelude::{
     Added, App, Bundle, Changed, ChildOf, Children, Commands, Component, DetectChanges, Entity, IntoScheduleConfigs, Local, Name, Plugin, PostStartup,
-    Query, Res, ResMut, Resource, Single, Startup, Update, With, Without, default, resource_added, resource_exists,
+    MessageReader, Query, Res, ResMut, Resource, Single, Startup, Update, With, Without, default, resource_added, resource_exists,
 };
 // --- Bevy: math ----------------------------------------------------------------------------------------
 pub use bevy::prelude::{Dir3, EulerRot, Quat, Vec2, Vec3, Vec3Swizzles};

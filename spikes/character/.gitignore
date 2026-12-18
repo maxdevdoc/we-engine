@@ -1,5 +1,4 @@
 /dist
 /.we
 /web/assets/
-/hero.build.json
-/ranger.build.json
+/*.build.json

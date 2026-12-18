@@ -29,6 +29,7 @@ mod character;
 mod config;
 mod cpu;
 mod error;
+mod mover;
 mod ocean;
 #[cfg(feature = "physics")]
 mod physics;
@@ -45,7 +46,8 @@ mod weather;
 mod web;
 mod world;
 
-pub use character::Character;
+pub use character::{ActionPhase, BoneSocket, Character, CharacterEvent, Prop, sweep_hits};
+pub use mover::Mover;
 pub use config::{Profile, RunConfig};
 pub use error::WeError;
 pub use cpu::CpuFrame;
@@ -304,7 +306,7 @@ impl Plugin for WeRuntimePlugin {
             .configure_sets(Update, WeSet::Player.after(we_quality::plugin::QualitySystems::Apply))
             .add_systems(
                 Update,
-                (world::build_heightfield, report::track_ready, walker::spawn_walker_parts, third_person::init, walker::start_walker_camera, walker::read_input, snapshot::drive_pose, walker::walk, third_person::drive)
+                (world::build_heightfield, report::track_ready, walker::spawn_walker_parts, third_person::init, walker::start_walker_camera, walker::read_input, snapshot::drive_pose, walker::walk, mover::drive, third_person::drive)
                     .chain()
                     .in_set(WeSet::Player),
             )

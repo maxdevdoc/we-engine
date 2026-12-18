@@ -11,8 +11,8 @@
 //!   without stretching it. Translation is kept only for the joints in `translate` (default `root`, `pelvis`),
 //!   scaled by the pelvis height ratio; scale channels are dropped. Rotations are stored as normalized `i16`
 //!   (8 bytes per key), constant tracks as one key.
-//! - **Vertices trimmed** to position, normal, UV 0, tangent (computed here when the material has a normal map, so
-//!   the runtime needs no mikktspace), 4 joints `u8`, 4 weights normalized `u8`; primitives with the same
+//! - **Vertices trimmed** to position, normal, UV 0, tangent (always computed here: the runtime needs no mikktspace
+//!   and every character has one vertex layout = one set of pipelines), 4 joints `u8`, 4 weights normalized `u8`; primitives with the same
 //!   material are merged.
 //! - **Textures leave the file**: each material's base colour / normal / ORM goes to `<stem>.<material>.<map>.wetex`
 //!   (KTX2 in ASTC / BC7 / ETC2 / RGBA8 with mips, like every other engine texture), downscaled to `max_texture`.
@@ -40,9 +40,14 @@ pub struct CharacterOptions {
     pub clip_files: Vec<PathBuf>,
     /// Clip names to keep, in this order. Empty = every clip of `clip_files`.
     pub keep: Vec<String>,
-    /// Joints whose translation is animated (others keep the skeleton's rest translation).
+    /// Joints whose translation is animated (others keep the skeleton's rest translation). `["*"]` = every joint
+    /// that has a translation track; that is also what a clip file gets when it is one of the mesh files (a
+    /// creature with its own clips: nothing to retarget).
     pub translate: Vec<String>,
     pub fps: f32,
+    /// Force every material double-sided (`Some(true)`) or single-sided (`Some(false)`); `None` keeps the files'.
+    /// Characters whose materials agree on it share their pipelines.
+    pub double_sided: Option<bool>,
     /// `(material name, linear RGB)`: multiplied into that material's base colour factor (hair and brow textures
     /// of CC0 packs are often grey, meant to be tinted by the engine).
     pub tints: Vec<(String, [f32; 3])>,
@@ -61,6 +66,7 @@ impl Default for CharacterOptions {
             keep: vec![],
             translate: vec!["root".into(), "pelvis".into()],
             fps: 30.0,
+            double_sided: None,
             tints: vec![],
             max_texture: 1024,
             textures: true,
@@ -601,6 +607,9 @@ impl<T: Copy> Track<T> {
 /// Every clip of `doc` named in `keep` (all when empty), retargeted to `skel`.
 fn read_clips(doc: &Doc, skel: &Skeleton, keep: &[String], translate: &[String], fps: f32) -> Result<Vec<Clip>, String> {
     let src = Skeleton::read(doc)?;
+    let all = translate.iter().any(|t| t == "*");
+    let every: Vec<String> = if all { skel.names.clone() } else { vec![] };
+    let translate: &[String] = if all { &every } else { translate };
     let node_joint: HashMap<usize, usize> = src.nodes.iter().enumerate().map(|(i, n)| (*n, i)).collect();
     // skeleton joint -> clip-file joint
     let map: Vec<Option<usize>> = skel.names.iter().map(|n| src.find(n)).collect();
@@ -615,9 +624,12 @@ fn read_clips(doc: &Doc, skel: &Skeleton, keep: &[String], translate: &[String],
         .map(|(a, b)| (skel.rest_height(a), src.rest_height(b)))
         .find(|(a, b)| a.abs() > 1e-3 && b.abs() > 1e-3)
         .map_or(1.0, |(a, b)| a / b);
+    // the same rig keeps its own translations exactly
+    let ratio = if all { 1.0 } else { ratio };
     let mut out = vec![];
     for anim in doc.gltf.animations() {
-        let name = anim.name().unwrap_or("").to_string();
+        // FBX and Blender exports name takes "Armature|Clip": the clip is what a game asks for
+        let name = anim.name().unwrap_or("").rsplit('|').next().unwrap_or("").to_string();
         if !keep.is_empty() && !keep.contains(&name) {
             continue;
         }
@@ -795,6 +807,11 @@ pub fn build_character(opts: &CharacterOptions, out: &Path) -> Result<Value, Str
             m.base_color[k] *= rgb[k];
         }
     }
+    if let Some(d) = opts.double_sided {
+        for m in &mut mats {
+            m.double_sided = d;
+        }
+    }
     // one primitive per material
     let mut merged: Vec<Prim> = (0..mats.len()).map(|m| Prim { material: m, ..Default::default() }).collect();
     for mut p in prims {
@@ -812,8 +829,10 @@ pub fn build_character(opts: &CharacterOptions, out: &Path) -> Result<Value, Str
 
     // clips
     let mut clips: Vec<Clip> = vec![];
+    let star = vec!["*".to_string()];
     for path in &opts.clip_files {
-        for c in read_clips(&Doc::load(path)?, &skel, &opts.keep, &opts.translate, opts.fps)? {
+        let own = opts.meshes.iter().any(|m| m == path);
+        for c in read_clips(&Doc::load(path)?, &skel, &opts.keep, if own { &star } else { &opts.translate }, opts.fps)? {
             // the libraries repeat a few names (A_TPose): first file wins
             if !clips.iter().any(|x| x.name == c.name) {
                 clips.push(c);
@@ -838,7 +857,11 @@ pub fn build_character(opts: &CharacterOptions, out: &Path) -> Result<Value, Str
                 continue;
             }
             for (k, (map, kind)) in [("base", TexKind::Color), ("normal", TexKind::Normal), ("orm", TexKind::Data)].iter().enumerate() {
-                let Some(img) = &m.images[k] else { continue };
+                // a material without a normal map gets a flat 4x4 one: with it every character material has the
+                // same shader variant (the normal map is part of the pipeline key), so a second character type
+                // compiles nothing new
+                let flat = Rgba8::new(4, 4, TexKind::Normal.neutral());
+                let Some(img) = m.images[k].as_ref().or((k == 1).then_some(&flat)) else { continue };
                 let side = |v: u32| v.next_power_of_two().clamp(4, opts.max_texture.max(4));
                 let img = img.resized(side(img.w), side(img.h), kind.srgb());
                 let name = format!("{stem}.{}.{map}", safe_name(&m.name));
@@ -896,7 +919,8 @@ pub fn build_character(opts: &CharacterOptions, out: &Path) -> Result<Value, Str
         attrs.insert("POSITION".into(), json!(g.floats(&p.pos.iter().flatten().copied().collect::<Vec<_>>(), Some(34962), "VEC3", n, json!({ "min": lo, "max": hi }))));
         attrs.insert("NORMAL".into(), json!(g.floats(&p.nrm.iter().flat_map(|v| normalize(*v)).collect::<Vec<_>>(), Some(34962), "VEC3", n, json!({}))));
         attrs.insert("TEXCOORD_0".into(), json!(g.floats(&p.uv.iter().flatten().copied().collect::<Vec<_>>(), Some(34962), "VEC2", n, json!({}))));
-        if mat_tex[p.material].contains_key("normal") {
+        // always: every character then has the same vertex layout, so they share their pipelines (ADR 0033)
+        {
             attrs.insert("TANGENT".into(), json!(g.floats(&tangents(p).iter().flatten().copied().collect::<Vec<_>>(), Some(34962), "VEC4", n, json!({}))));
         }
         let joints: Vec<u8> = p.joints.iter().zip(&p.weights).flat_map(|(j, w)| [0, 1, 2, 3].map(|k| if w[k] > 0.0 { j[k] } else { 0 })).collect();
@@ -1010,6 +1034,248 @@ pub fn build_character(opts: &CharacterOptions, out: &Path) -> Result<Value, Str
         "texture_bytes_one_device_max": tex_bytes,
         "warnings": warnings,
     }))
+}
+
+/// `we-cluster prop`: static glTF meshes -> one small `.glb` for the facade's `Prop` (a sword, a shield): node
+/// transforms baked into the vertices, one primitive per material, position / normal / UV 0 only (the vertex layout
+/// of Bevy's own primitives and single-sided like them, so a prop adds no pipeline; `normal_maps` adds tangents and
+/// the normal texture, `double_sided` keeps the file's culling),
+/// textures as `<stem>.<material>.base|orm.wetex`. `scale` multiplies the model; `rotate` (degrees about X, Y, Z,
+/// applied in that order) and `origin` (subtracted first, model units) put the grip at the origin so the game
+/// needs no offset maths.
+#[derive(Clone, Debug)]
+pub struct PropOptions {
+    pub scale: f32,
+    pub origin: V3,
+    pub rotate: V3,
+    pub normal_maps: bool,
+    /// Keep the file's double-sided materials. Off: single-sided, the pipeline key of Bevy's own primitives.
+    pub double_sided: bool,
+    pub max_texture: u32,
+    pub textures: bool,
+    pub tints: Vec<(String, [f32; 3])>,
+    pub tex: TexOptions,
+}
+
+impl Default for PropOptions {
+    fn default() -> Self {
+        PropOptions { scale: 1.0, origin: [0.0; 3], rotate: [0.0; 3], normal_maps: false, double_sided: false, max_texture: 512, textures: true, tints: vec![], tex: TexOptions::default() }
+    }
+}
+
+fn euler(deg: V3) -> M4 {
+    let rot = |axis: usize, d: f32| -> M4 {
+        let (s, c) = d.to_radians().sin_cos();
+        let mut m = IDENT;
+        let (a, b) = ((axis + 1) % 3, (axis + 2) % 3);
+        m[a * 4 + a] = c;
+        m[a * 4 + b] = s;
+        m[b * 4 + a] = -s;
+        m[b * 4 + b] = c;
+        m
+    };
+    mmul(&rot(2, deg[2]), &mmul(&rot(1, deg[1]), &rot(0, deg[0])))
+}
+
+pub fn build_prop(input: &Path, opts: &PropOptions, out: &Path) -> Result<Value, String> {
+    let doc = Doc::load(input)?;
+    let stem = out.file_stem().and_then(|s| s.to_str()).ok_or("bad -o")?.to_string();
+    let dir = out.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(Path::new("."));
+    std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+    let mut warnings = vec![];
+    let mut mats: Vec<Mat> = vec![];
+    let mut mat_of: HashMap<Option<usize>, usize> = HashMap::new();
+    let mut merged: Vec<Prim> = vec![];
+    // origin, then rotation, then scale
+    let mut place = euler(opts.rotate);
+    let o = mdir(&place, opts.origin);
+    for k in 0..3 {
+        place[12 + k] = -o[k];
+    }
+    for k in 0..12 {
+        place[k] *= opts.scale;
+    }
+    for k in 12..15 {
+        place[k] *= opts.scale;
+    }
+    let roots: Vec<gltf::Node> = match doc.gltf.default_scene().or_else(|| doc.gltf.scenes().next()) {
+        Some(s) => s.nodes().collect(),
+        None => doc.gltf.nodes().collect(),
+    };
+    let mut stack: Vec<(gltf::Node, M4)> = roots.into_iter().map(|n| (n, place)).collect();
+    while let Some((node, parent)) = stack.pop() {
+        let world = mmul(&parent, &flat(node.transform().matrix()));
+        for c in node.children() {
+            stack.push((c, world));
+        }
+        let Some(mesh) = node.mesh() else { continue };
+        for prim in mesh.primitives() {
+            if prim.mode() != gltf::mesh::Mode::Triangles {
+                continue;
+            }
+            let reader = prim.reader(|b| doc.buffers.get(b.index()).map(|v| v.as_slice()));
+            let Some(pos) = reader.read_positions() else { continue };
+            let pos: Vec<V3> = pos.map(|p| mpoint(&world, p)).collect();
+            let n = pos.len();
+            let nrm: Vec<V3> = reader.read_normals().map(|x| x.map(|v| normalize(mdir(&world, v))).collect()).unwrap_or_else(|| vec![[0.0, 1.0, 0.0]; n]);
+            let uv: Vec<[f32; 2]> = reader.read_tex_coords(0).map(|x| x.into_f32().collect()).unwrap_or_else(|| vec![[0.0, 0.0]; n]);
+            let idx: Vec<u32> = reader.read_indices().map(|i| i.into_u32().collect()).unwrap_or_else(|| (0..n as u32).collect());
+            let gm = prim.material();
+            let m = *mat_of.entry(gm.index()).or_insert_with(|| {
+                let pbr = gm.pbr_metallic_roughness();
+                let mut m = Mat {
+                    name: gm.name().map(str::to_string).unwrap_or_else(|| format!("material{}", mats.len())),
+                    base_color: pbr.base_color_factor(),
+                    roughness: pbr.roughness_factor(),
+                    metallic: pbr.metallic_factor(),
+                    double_sided: gm.double_sided() && opts.double_sided,
+                    alpha_mask: (gm.alpha_mode() == gltf::material::AlphaMode::Mask).then(|| gm.alpha_cutoff().unwrap_or(0.5)),
+                    images: [None, None, None],
+                };
+                if opts.textures {
+                    m.images[0] = pbr.base_color_texture().and_then(|t| load_image(&doc, &t.texture(), &mut warnings));
+                    if opts.normal_maps {
+                        m.images[1] = gm.normal_texture().and_then(|t| load_image(&doc, &t.texture(), &mut warnings));
+                    }
+                    m.images[2] = pbr.metallic_roughness_texture().and_then(|t| load_image(&doc, &t.texture(), &mut warnings)).map(|mut mr| {
+                        // no occlusion in a prop's ORM: R = white
+                        for i in 0..(mr.w * mr.h) as usize {
+                            mr.px[i * 4] = 255;
+                            mr.px[i * 4 + 3] = 255;
+                        }
+                        mr
+                    });
+                }
+                mats.push(m);
+                merged.push(Prim { material: mats.len() - 1, ..Default::default() });
+                mats.len() - 1
+            });
+            let p = &mut merged[m];
+            let base = p.pos.len() as u32;
+            p.pos.extend(pos);
+            p.nrm.extend(nrm);
+            p.uv.extend(uv);
+            p.idx.extend(idx.iter().map(|i| i + base));
+        }
+    }
+    merged.retain(|p| !p.idx.is_empty());
+    if merged.is_empty() {
+        return Err(format!("{}: no triangle mesh", doc.name()));
+    }
+    for (name, rgb) in &opts.tints {
+        let Some(m) = mats.iter_mut().find(|m| &m.name == name) else {
+            return Err(format!("--tint: no material '{name}'; materials: {}", mats.iter().map(|m| m.name.as_str()).collect::<Vec<_>>().join(", ")));
+        };
+        for k in 0..3 {
+            m.base_color[k] *= rgb[k];
+        }
+    }
+    let mut tex_json = serde_json::Map::new();
+    let mut tex_bytes = 0u64;
+    let mut g = Glb::default();
+    let (mut gl_prims, mut gl_mats) = (vec![], vec![]);
+    let (mut tris, mut verts) = (0, 0);
+    let (mut lo, mut hi) = ([f32::MAX; 3], [f32::MIN; 3]);
+    for p in &merged {
+        let m = &mats[p.material];
+        let mut names = serde_json::Map::new();
+        for (k, (map, kind)) in [("base", TexKind::Color), ("normal", TexKind::Normal), ("orm", TexKind::Data)].iter().enumerate() {
+            let Some(img) = &m.images[k] else { continue };
+            let side = |v: u32| v.next_power_of_two().clamp(4, opts.max_texture.max(4));
+            let name = format!("{stem}.{}.{map}", safe_name(&m.name));
+            let v = write_wetex(dir, &name, *kind, &[img.resized(side(img.w), side(img.h), kind.srgb())], &opts.tex)?;
+            tex_bytes += v["variants"].as_array().map_or(0, |o| o.iter().filter(|x| x["format"] != "rgba").filter_map(|x| x["bytes"].as_u64()).max().unwrap_or(0));
+            names.insert(map.to_string(), json!(format!("{name}.wetex")));
+            tex_json.insert(name, v);
+        }
+        let n = p.pos.len();
+        tris += p.idx.len() / 3;
+        verts += n;
+        let (mut plo, mut phi) = ([f32::MAX; 3], [f32::MIN; 3]);
+        for v in &p.pos {
+            for k in 0..3 {
+                plo[k] = plo[k].min(v[k]);
+                phi[k] = phi[k].max(v[k]);
+                lo[k] = lo[k].min(v[k]);
+                hi[k] = hi[k].max(v[k]);
+            }
+        }
+        let mut attrs = serde_json::Map::new();
+        attrs.insert("POSITION".into(), json!(g.floats(&p.pos.iter().flatten().copied().collect::<Vec<_>>(), Some(34962), "VEC3", n, json!({ "min": plo, "max": phi }))));
+        attrs.insert("NORMAL".into(), json!(g.floats(&p.nrm.iter().flatten().copied().collect::<Vec<_>>(), Some(34962), "VEC3", n, json!({}))));
+        attrs.insert("TEXCOORD_0".into(), json!(g.floats(&p.uv.iter().flatten().copied().collect::<Vec<_>>(), Some(34962), "VEC2", n, json!({}))));
+        if names.contains_key("normal") {
+            attrs.insert("TANGENT".into(), json!(g.floats(&tangents(p).iter().flatten().copied().collect::<Vec<_>>(), Some(34962), "VEC4", n, json!({}))));
+        }
+        let indices = if n <= 65535 {
+            let b: Vec<u8> = p.idx.iter().flat_map(|i| (*i as u16).to_le_bytes()).collect();
+            g.accessor(&b, Some(34963), 5123, "SCALAR", p.idx.len(), json!({}))
+        } else {
+            let b: Vec<u8> = p.idx.iter().flat_map(|i| i.to_le_bytes()).collect();
+            g.accessor(&b, Some(34963), 5125, "SCALAR", p.idx.len(), json!({}))
+        };
+        gl_prims.push(json!({ "attributes": attrs, "indices": indices, "material": gl_mats.len(), "mode": 4 }));
+        let mut gm = json!({
+            "name": m.name,
+            "doubleSided": m.double_sided,
+            "pbrMetallicRoughness": { "baseColorFactor": m.base_color, "roughnessFactor": m.roughness, "metallicFactor": m.metallic },
+        });
+        if let Some(c) = m.alpha_mask {
+            gm["alphaMode"] = json!("MASK");
+            gm["alphaCutoff"] = json!(c);
+        }
+        if !names.is_empty() {
+            gm["extras"] = json!({ "we_textures": names });
+        }
+        gl_mats.push(gm);
+    }
+    let doc_json = json!({
+        "asset": { "version": "2.0", "generator": "we-cluster prop" },
+        "scene": 0,
+        "scenes": [{ "name": stem, "nodes": [0] }],
+        "nodes": [{ "name": stem, "mesh": 0 }],
+        "meshes": [{ "name": stem, "primitives": gl_prims }],
+        "materials": gl_mats,
+        "buffers": [{ "byteLength": g.bin.len().next_multiple_of(4) }],
+        "bufferViews": g.views,
+        "accessors": g.accessors,
+    });
+    let glb = glb_bytes(&doc_json, g.bin)?;
+    std::fs::write(out, &glb).map_err(|e| format!("{}: {e}", out.display()))?;
+    Ok(json!({
+        "glb": out.file_name().and_then(|s| s.to_str()).unwrap_or(""),
+        "glb_bytes": glb.len(),
+        "triangles": tris,
+        "vertices": verts,
+        "bounds": { "min": lo, "max": hi },
+        "materials": merged.iter().map(|p| mats[p.material].name.clone()).collect::<Vec<_>>(),
+        "textures": tex_json,
+        "texture_bytes_one_device_max": tex_bytes,
+        "warnings": warnings,
+    }))
+}
+
+/// GLB container: JSON chunk + BIN chunk.
+fn glb_bytes(doc: &Value, mut bin: Vec<u8>) -> Result<Vec<u8>, String> {
+    while !bin.len().is_multiple_of(4) {
+        bin.push(0);
+    }
+    let mut text = serde_json::to_vec(doc).map_err(|e| e.to_string())?;
+    while !text.len().is_multiple_of(4) {
+        text.push(b' ');
+    }
+    let total = 12 + 8 + text.len() + 8 + bin.len();
+    let mut glb = Vec::with_capacity(total);
+    glb.extend_from_slice(b"glTF");
+    glb.extend_from_slice(&2u32.to_le_bytes());
+    glb.extend_from_slice(&(total as u32).to_le_bytes());
+    glb.extend_from_slice(&(text.len() as u32).to_le_bytes());
+    glb.extend_from_slice(b"JSON");
+    glb.extend_from_slice(&text);
+    glb.extend_from_slice(&(bin.len() as u32).to_le_bytes());
+    glb.extend_from_slice(b"BIN\0");
+    glb.extend_from_slice(&bin);
+    Ok(glb)
 }
 
 #[cfg(test)]
@@ -1144,6 +1410,43 @@ mod tests {
         // a clip the library does not have, and a mesh weighted to a joint the skeleton lacks
         let bad = CharacterOptions { keep: vec!["Nope".into()], ..opts.clone() };
         assert!(build_character(&bad, &out).unwrap_err().contains("Nope"));
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    /// A prop: the grip goes to the origin, the model is turned and scaled, and only position / normal / UV remain.
+    #[test]
+    fn prop_is_placed_and_trimmed() {
+        let dir = std::env::temp_dir().join(format!("we-prop-test-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let (src, out) = (dir.join("blade.glb"), dir.join("sword.glb"));
+        let mut g = Glb::default();
+        // a blade along +Y from y = -0.2 (pommel) to y = 0.8 (tip), under a node moved by +1 in X
+        let p = g.floats(&[0.0, -0.2, 0.0, 0.1, -0.2, 0.0, 0.0, 0.8, 0.0], Some(34962), "VEC3", 3, json!({ "min": [0.0, -0.2, 0.0], "max": [0.1, 0.8, 0.0] }));
+        let n = g.floats(&[0.0, 0.0, 1.0, 0.0, 0.0, 1.0, 0.0, 0.0, 1.0], Some(34962), "VEC3", 3, json!({}));
+        let c = g.floats(&[1.0; 12], Some(34962), "VEC4", 3, json!({}));
+        let doc = json!({
+            "asset": { "version": "2.0" }, "scene": 0, "scenes": [{ "nodes": [0] }],
+            "nodes": [{ "name": "Blade", "mesh": 0, "translation": [1.0, 0.0, 0.0] }],
+            "meshes": [{ "primitives": [{ "attributes": { "POSITION": p, "NORMAL": n, "COLOR_0": c }, "material": 0 }] }],
+            "materials": [{ "name": "Bronze", "pbrMetallicRoughness": { "baseColorFactor": [0.8, 0.5, 0.2, 1.0] } }],
+            "buffers": [{ "byteLength": g.bin.len() }], "bufferViews": g.views, "accessors": g.accessors,
+        });
+        std::fs::write(&src, glb_bytes(&doc, g.bin).unwrap()).unwrap();
+        // grip at (1, -0.1, 0) of the file; blade turned from +Y to +Z (90° about X); half size
+        let opts = PropOptions { origin: [1.0, -0.1, 0.0], rotate: [90.0, 0.0, 0.0], scale: 0.5, ..Default::default() };
+        let v = build_prop(&src, &opts, &out).unwrap();
+        assert_eq!(v["triangles"], 1);
+        let (lo, hi) = (&v["bounds"]["min"], &v["bounds"]["max"]);
+        let f = |x: &Value| x.as_f64().unwrap();
+        // tip: (0, 0.9, 0) -> rotated to +Z -> 0.45; pommel: (0, -0.1, 0) -> -0.05
+        assert!((f(&hi[2]) - 0.45).abs() < 1e-5 && (f(&lo[2]) + 0.05).abs() < 1e-5, "{lo} {hi}");
+        assert!(f(&hi[1]).abs() < 1e-5 && (f(&hi[0]) - 0.05).abs() < 1e-5);
+        let doc = Doc::load(&out).unwrap();
+        let prim = doc.gltf.meshes().next().unwrap().primitives().next().unwrap();
+        let attrs: Vec<String> = prim.attributes().map(|(s, _)| format!("{s:?}")).collect();
+        assert_eq!(attrs.len(), 3, "{attrs:?}");
+        assert!(doc.gltf.skins().next().is_none());
+        assert!(build_prop(&src, &PropOptions { tints: vec![("Nope".into(), [1.0; 3])], ..Default::default() }, &out).unwrap_err().contains("Bronze"));
         std::fs::remove_dir_all(&dir).ok();
     }
 

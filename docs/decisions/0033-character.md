@@ -126,6 +126,81 @@ variants). Eight snapshots in Mac Chrome (`shots/ranger/`): the head sits in the
 - The outfit variant below was only looked at (snapshots) and run once for errors; its frame cost, pipelines and
   release size were not measured. `--head-from` has no unit test.
 
+## Combat additions (2026-12-18): props on bones, timed actions, movers, a second rig
+Same feature, same ADR. Error codes after the rebase: WE-0710 unknown clip, 0711 not rigged, 0712 feature off,
+new 0713 unknown bone.
+
+1. **`BoneSocket { bone, offset }`** on any entity that is a child of a `Character` (or names one): once the model
+   exists the entity is re-parented to that joint with `offset` as its local transform. Nothing runs per frame:
+   Bevy's transform propagation carries it. An unknown bone is WE-0713 with the model's node names.
+2. **`Prop`** = a static `.glb` drawn as plain Bevy meshes, made by `we-cluster prop` (node transforms baked,
+   `--origin/--rotate/--scale` put the grip at the origin, textures as `.wetex`). By default it has the vertex
+   layout and culling of Bevy's own primitives (no tangents, single-sided), so it draws with the pipeline every
+   other `StandardMaterial` mesh uses.
+3. **Actions**: `play_once(clip)` gained `.upper_body()`, `.hit_window(from, to)`, `.and_hold()`; state `hitting`,
+   `progress`; `CharacterEvent { entity, clip, phase: HitStart | HitEnd | Finished }` as a Bevy message.
+   Upper-body masking **is implemented**: every clip is in the graph three times (full, upper-only, lower-only;
+   masks by joint group, split at `upper_from` = `spine_01`). While an upper-body action plays the mix runs
+   separately for the two halves (legs: locomotion; upper body: the action, easing in and out against
+   locomotion), and the playback position is handed between the full and the split nodes so nothing restarts.
+   A model without that joint (the spider) plays actions on the whole body.
+4. **`Mover { velocity, radius, turn_speed }`**: ground movement for non-player entities with the walker's rules
+   (heightfield, `WalkArea` margin and `min_ground`, `Collider` footprints) plus separation from walkers and from
+   each other, facing, and `Character::speed`. Movers must not carry a `Collider`: the physics bridge creates a
+   footprint's static collider once, where it was spawned.
+5. **Input**: `WalkInput::attack` (left mouse / J / touch ATK, pressed) and `block` (right mouse / K / touch BLK,
+   held), filled by the engine and used by nothing in it; `ThirdPerson::action_buttons` shows the two touch buttons.
+6. **Hit test stays game-side**: `sweep_hits(from, to, radius, target, target_radius)` (segment against sphere).
+   The physics facade has ray casts (`we::advanced::Physics`, `rapier.cast_ray`) but NPC characters are not physics
+   bodies, so an overlap query there would find nothing; the blade segment comes from the prop's `GlobalTransform`.
+7. **Any rig**: a creature with its own skeleton and clips passes its file as mesh and as `--clips`; then every
+   joint keeps its own translation tracks (the spider's feet are former IK targets under the root). `Armature|Clip`
+   take names lose the prefix. For shared pipelines the tool now writes tangents for every character, gives a
+   material without a normal map a flat 4x4 one, and can force sidedness (`--double-sided`).
+
+### Measured (Mac M1 Pro, `spikes/character` release, `gov=0`, tour, 600 frames, 2 runs each; load average 4-9
+while they ran: another session was encoding video)
+| | Chrome frame p50 / p95 | Chrome CPU p50 / p95 | Chrome GPU p50 | Safari frame p50 / p95 | Safari CPU p50 | Safari GPU p50 | draw calls |
+|---|---|---|---|---|---|---|---|
+| hero alone | 21.2 / 23.1, 20.9 / 22.8 | 5.8 / 8.2, 5.7 / 6.4 | 22.2, 22.2 | 33 / 36, 33 / 35 | 7, 6 | 29.0, 29.1 | 36 |
+| + sword and shield | 20.9 / 23.6, 21.0 / 22.8 | 5.8 / 7.4, 5.7 / 6.6 | 22.2, 22.2 | 34 / 36, 33 / 37 | 7, 7 | 29.1, 29.0 | 53-54 |
+| + 8 spiders chasing and biting | 21.3 / 23.1, 21.4 / 22.9 | 6.5 / 7.2, 6.6 / 7.3 | 22.2, 22.0 | 34 / 36, 34 / 36 | 7, 7 | 29.1, 29.1 | 120 |
+
+Eight animated spiders cost about **+0.8 ms of CPU** a frame in Chrome (0.1 ms each: animation of 39 joints, the
+mover, skin upload) and +67 draw calls (two materials each, main pass and shadow cascades); the GPU time does not
+move in this GPU-bound scene, and Safari's 1 ms clock shows the frame going from 33 to 34 ms. The props are within
+noise. An earlier pair of runs under heavier load (6-40) gave the same differences.
+
+Pipelines, iphone-11 profile emulated in Mac Safari (as above): hero alone 28; with sword and shield 29 (the
+unskinned `pbr_opaque_mesh_pipeline` that any Bevy mesh in view needs; this scene's cabin was out of view in the
+hero-alone run); with 8 spiders as well **29: the second rig adds no pipeline**. That needed the three tool changes
+in point 7: before them the spiders built two more (a skinned main-pass variant without a normal map, and a
+single-sided skinned depth prepass) and the double-sided props one more depth prepass.
+
+Download, brotli (`we build web --release`): `spider.glb` 464 388 raw / 104 811 (2 712 triangles, 39 joints, 5 clips,
+no textures); `sword.glb` 23 605 + textures 120 596 (256 px, ASTC; 34 221 before scene-ready); `shield.glb` 19 815 +
+textures 298 114 (three materials; 90 415 before scene-ready); the hero with 18 clips (the 10 above plus
+Sword_Attack, Sword_Regular_A, Sword_Block, Idle_Shield_Loop, Hit_Chest, Hit_Knockback, Death01, Roll: 27.4 s)
+1 083 040 raw / 443 815. Release core of the spike on this branch (rebased onto the weather work, so not a delta
+against the table above): 4 436 775.
+
+Seen (snapshots `armed`, `armed_run`, `slash`, `spiders` in Mac Chrome, both bodies; a 16 s scripted fight recorded
+natively): the sword sits in the right fist with the blade leaving on the thumb side, the shield lies along the
+outside of the left forearm and clears it in idle and run; slashes while walking and running move the upper body
+while the legs keep their gait; the spiders walk on their own rig and follow. A scripted fight in Mac Chrome
+(`auto=fight`: stand and slash straight ahead every 2 s for 15 s) ended with `scene.kills` = 2 of 8 and the hero in
+`Hit_Chest`: bites reach him through `CharacterEvent`, the blade test kills what it reaches (closest approach
+0.65 m with a 0.85 m combined radius).
+
+Not measured / not right: nothing on a phone; a dead spider holding its last frame (`and_hold`) was not picked out
+in any frame looked at; the spider's walk speed (2.4 m/s at scale 0.22) is by eye, its feet
+were not checked for sliding; spiders overlap each other visibly when eight crowd one target (separation uses one
+radius per mover); `sweep_hits` tests the blade as it is each frame, not the volume swept between frames, so a very
+fast blade at a low frame rate can pass through a small target; the sword's hold was tuned on these two bodies only;
+the touch ATK / BLK buttons were not tried on a touch device; the trim-sheet props lose their vertex-colour tint;
+the spider GLB is the author's FBX converted and published on Poly Pizza under his account, with the CC0 statement
+on the pack page and on the model page but no license file next to the model.
+
 ## Alternatives not taken
 - **Own format and sampler** (a `.wechar` with joints and quantized tracks, no `bevy_gltf` / `bevy_animation`):
   would likely cost tens of KB instead of the feature's 320 KB (estimate) and remove the second Bevy feature set. Not done:

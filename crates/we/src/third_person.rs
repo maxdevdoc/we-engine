@@ -39,6 +39,8 @@ pub struct ThirdPerson {
     pub jump_height: f32,
     /// Fall acceleration of the jump, m/s².
     pub gravity: f32,
+    /// Show the touch ATK and BLK buttons (they fill `WalkInput::attack` / `block`, like the mouse buttons and J / K).
+    pub action_buttons: bool,
     /// State: world yaw the body faces (radians, 0 = toward -Z). Yours to set while a free pose is pinned.
     pub facing: f32,
     /// State: height of the feet above the ground, m (> 0 while jumping). Yours to set while a free pose is pinned.
@@ -59,6 +61,7 @@ impl Default for ThirdPerson {
             turn_speed: 12.0,
             jump_height: 0.9,
             gravity: 18.0,
+            action_buttons: false,
             facing: 0.0,
             altitude: 0.0,
             speed: 0.0,
@@ -108,6 +111,7 @@ pub(crate) fn init(
         }
         commands.entity(e).insert(ThirdPersonRig { body, anchor: t.translation, last: None, vertical: 0.0 });
         crate::web::set_jump_ui(tp.jump_height > 0.0);
+        crate::web::set_action_ui(tp.action_buttons);
     }
 }
 

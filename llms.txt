@@ -138,6 +138,35 @@ fn populate(mut commands: Commands, ground: Res<Heightfield>, assets: Res<AssetS
   another body (outfits without one), `--tint <material>=<rrggbb>` colours a grey hair texture. Errors: WE-0710 unknown clip, WE-0711 model without skin/clips, WE-0712
   feature off. Costs (Mac, ADR 0033): +0.32 MB brotli of wasm with the feature, +2 pipelines (skinned main pass and
   shadow depth), ~0.4 MB glb + 1.4 MB textures for a 14 K-triangle body with 10 clips. Demo: `spikes/character`.
+- Combat pieces (same `character` feature; ADR 0033 "Combat"): **props on bones**: `commands.spawn((Prop::new("sword.glb"),
+  BoneSocket::new("hand_r").offset(Transform::from_rotation(Quat::from_rotation_x(1.57))), ChildOf(hero)))` (any entity
+  works, e.g. `Mesh3d` + material instead of `Prop`; child of the `Character` entity or `.on(character)`; `offset` is in
+  the bone's frame, +Y along the bone on the Quaternius rig: `hand_r`, `hand_l`, `lowerarm_l`, `Head`; unknown bone =
+  WE-0713 with the names). `Prop` = a static `.glb` from `we-cluster prop in.gltf -o web/assets/sword.glb [--origin x,y,z
+  --rotate rx,ry,rz --scale s]` (grip at the origin; plain Bevy meshes: small things only). **Actions with timing**:
+  `c.play_once("Sword_Attack").upper_body().hit_window(0.35, 0.6)`: `upper_body()` = only the joints from `upper_from`
+  (`spine_01`) down the chain, the legs keep walking or running; `c.hitting` is true inside the window, `c.progress` is
+  the clip's 0..1; `MessageReader<CharacterEvent>` gives `{ entity, clip, phase: ActionPhase::HitStart | HitEnd | Finished }`;
+  `.and_hold()` keeps the last frame (death). **Hit test**: `sweep_hits(hilt, tip, blade_radius, enemy_centre, enemy_radius)`
+  (segment against sphere; hilt/tip from the prop's `GlobalTransform`). **NPCs**: `Mover::new(radius)` next to a
+  `Character`: set `mover.velocity` (x, z m/s) or `mover.go_to(from, target, speed, stop_distance)`; it walks the
+  heightfield inside the `WalkArea` (margin, `min_ground` shore), keeps out of `Collider`s, walkers and other movers, turns to face its way and feeds `Character::speed`.
+  Do not put a `Collider` on a moving entity (its physics footprint stays where it was spawned). Another rig (a
+  spider) goes through the same tool with its own file as mesh and clip library: `we-cluster character Spider.glb
+  --clips Spider.glb -o web/assets/spider.glb`, then `Character::new("spider.glb").clips("Spider_Idle", "Spider_Walk",
+  "Spider_Walk", "Spider_Jump").speeds(v, v).scaled(0.22)` (one gait: the same clip and speed twice).
+  Pipelines: every model from `we-cluster character` shares the two skinned pipelines when its materials agree on
+  sidedness (`--double-sided` / `--single-sided`; the tool adds tangents and a flat normal map where one is missing):
+  hero + props + 8 spiders = 29 pipelines on the iphone-11 emulation, hero alone 28. Cost on a Mac M1 Pro: 8 spiders
+  +0.8 ms CPU and +67 draw calls; spider.glb 105 KB, sword 24 KB + 121 KB textures (brotli).
+  Input: `WalkInput::attack` (pressed: left mouse / J / touch ATK) and `block` (held: right mouse / K / touch BLK) are
+  filled for you and used by nothing in the engine; `ThirdPerson { action_buttons: true, .. }` shows the two touch buttons.
+  Melee clips in the Universal Animation Library: lib 1 `Sword_Attack` 1.53 s, `Sword_Idle` 1.67, `Hit_Chest` 0.33,
+  `Hit_Head` 0.43, `Death01` 2.40, `Roll` 1.47, `Punch_Jab` 0.87, `Punch_Cross` 1.00; lib 2 `Sword_Regular_A` 0.43
+  (`_Rec` 0.97), `_B` 0.53, `_C` 2.00, `Sword_Regular_Combo` 3.00, `Sword_Heavy_Combo` 4.33, `Sword_Block` 1.23,
+  `Sword_Dash` 1.57, `Idle_Shield_Loop` 2.50, `Idle_Shield_Break` 1.07, `Shield_Dash` 1.10, `Shield_OneShot` 0.83,
+  `Hit_Knockback` 0.83, `Melee_Hook` 0.47. A small fight: `--clips lib1.glb,lib2.glb --keep
+  Idle_Loop,Walk_Loop,Jog_Fwd_Loop,Jump_Loop,Sword_Attack,Sword_Regular_A,Sword_Block,Idle_Shield_Loop,Hit_Chest,Hit_Knockback,Death01,Roll`.
 - Meshes: `ClusterMesh(Handle<.wecl>)` (any number of instances per asset) + `ClusterMaterial` — PBR like
   `StandardMaterial` (same lights, shadows, fog, bloom, tonemapping): `base_color, perceptual_roughness, metallic,
   reflectance, emissive, alpha_cutoff` (leaf cards), `textures: ClusterTextures { base_color, normal, orm, emissive }`
@@ -320,8 +349,89 @@ fn guard(time: Res<Time>, mut q: Query<(&mut Character, &mut Transform), With<Gu
     }
 }
 ```
-Cargo.toml: `we = { path = "..", features = ["character"] }`. Without the feature the code compiles and runs (capsule
-body, WE-0712 warning). Touch: left half = stick, right half = orbit, round buttons = jump and flashlight.
+Cargo.toml: `we = { path = "..", features = ["character"] }`; the feature pulls crates that are not in the game's
+Cargo.lock yet, so the next `we build` stops with WE-0113: run the command in its `detail.fix` once
+(`cargo update --workspace --offline`). Without the feature the code compiles and runs (capsule body, WE-0712 warning). Touch: left half = stick, right half = orbit, round buttons = jump and flashlight.
+
+### Sword, shield and enemies
+```rust
+use we::prelude::*;
+fn main() {
+    we::app("Spiders")
+        .insert_resource(Heightfield::flat(0.0, 60.0))
+        .add_systems(Startup, setup)
+        .add_systems(Update, (attack, enemies).before(we::advanced::WeSet::Player))
+        .run();
+}
+#[derive(Component)]
+struct Blade; // the sword prop: grip at its origin, blade along +Y, 0.8 m
+#[derive(Component)]
+struct Enemy {
+    alive: bool,
+    rest: f32,
+}
+fn setup(mut commands: Commands) {
+    commands.spawn(moonlight(Vec3::new(-0.3, -1.0, -0.4), 2000.0));
+    let hero = commands.spawn((Walker::at(0.0, 0.0), ThirdPerson { action_buttons: true, ..default() }, Character::new("hero.glb"))).id();
+    let grip = Transform::from_xyz(0.0, 0.09, 0.03).with_rotation(Quat::from_rotation_x(std::f32::consts::FRAC_PI_2));
+    commands.spawn((Prop::new("sword.glb"), BoneSocket::new("hand_r").offset(grip), Blade, ChildOf(hero)));
+    let strap = Transform::from_xyz(0.05, 0.14, 0.0).with_rotation(Quat::from_rotation_y(std::f32::consts::FRAC_PI_2));
+    commands.spawn((Prop::new("shield.glb"), BoneSocket::new("lowerarm_l").offset(strap), ChildOf(hero)));
+    for i in 0..6 {
+        let a = i as f32;
+        let spider = Character::new("spider.glb").clips("Spider_Idle", "Spider_Walk", "Spider_Walk", "Spider_Jump").speeds(2.4, 2.4).scaled(0.22);
+        commands.spawn((spider, Mover::new(0.55), Transform::from_xyz(a.sin() * 8.0, 0.0, a.cos() * 8.0), Enemy { alive: true, rest: 0.0 }));
+    }
+}
+/// Left mouse / J / touch ATK: a slash on the upper body (the legs keep running); right mouse / K / BLK: shield up.
+/// While the slash is in its hit window, the blade kills what it touches.
+fn attack(
+    input: Res<WalkInput>,
+    mut hero: Single<&mut Character, (With<ThirdPerson>, Without<Enemy>)>,
+    blade: Single<&GlobalTransform, With<Blade>>,
+    mut enemies: Query<(&mut Enemy, &mut Mover, &mut Character, &Transform)>,
+) {
+    if input.attack && hero.action.is_none() {
+        hero.play_once("Sword_Attack").upper_body().hit_window(0.35, 0.6);
+    } else if input.block && hero.action.is_none() {
+        hero.play("Idle_Shield_Loop").upper_body(); // shield up while held
+    } else if !input.block && hero.action.as_deref() == Some("Idle_Shield_Loop") {
+        hero.stop();
+    }
+    if !hero.hitting {
+        return;
+    }
+    let (hilt, tip) = (blade.translation(), blade.transform_point(Vec3::Y * 0.8));
+    for (mut e, mut mover, mut body, t) in &mut enemies {
+        if e.alive && sweep_hits(hilt, tip, 0.1, t.translation + Vec3::Y * 0.3, 0.6) {
+            e.alive = false;
+            mover.velocity = Vec2::ZERO;
+            body.play_once("Spider_Death").and_hold();
+        }
+    }
+}
+/// Enemies walk to the player and bite; a bite that reaches its hit window next to him staggers him.
+fn enemies(
+    time: Res<Time>,
+    mut hero: Single<(&Transform, &mut Character), (With<ThirdPerson>, Without<Enemy>)>,
+    mut q: Query<(&mut Enemy, &mut Mover, &mut Character, &Transform)>,
+    mut events: MessageReader<CharacterEvent>,
+) {
+    let at = hero.0.translation;
+    for ev in events.read() {
+        if ev.phase == ActionPhase::HitStart && q.get(ev.entity).is_ok_and(|e| e.3.translation.distance(at) < 2.0) {
+            hero.1.play_once("Hit_Chest").upper_body();
+        }
+    }
+    for (mut e, mut mover, mut body, t) in &mut q {
+        e.rest -= time.delta_secs();
+        if e.alive && mover.go_to(t.translation, at, 2.4, 1.5) < 1.7 && e.rest <= 0.0 && body.action.is_none() {
+            body.play_once("Spider_Attack").hit_window(0.45, 0.7);
+            e.rest = 1.6;
+        }
+    }
+}
+```
 
 ## Page flags (`we run --query 'k=v&..'`; native `cargo run -- --k v`)
 `pose=<name>` pin camera (controls off, fixed 60 Hz virtual time) · `snapshot=1` capture PNG at `w=640&h=360` ·
@@ -386,8 +496,8 @@ WE-09xx physics (0900 bad PhysMaterial, 0901 Body without shape, 0902 deformable
 warnings 0904 deformable budget, 0905 physics over CPU budget, 0906 fell out, 0907 unstable reset, 0908 mesh not loaded) ·
 WE-07xx game runtime (0700 asset failed to load: run tools/gen-assets.sh; 0701 unknown pose; 0702 unknown
 profile; 0703 scene not ready; 0704 snapshot readback; warning 0706 pose inside a collider; 0707 retired (point-light
-shadows on cluster meshes work now); 0708 tune_quality left an invalid profile; warning 0709 more fires than the effects budget draws) · WE-08xx release build (0800 over the size budget,
-shadows on cluster meshes work now); 0708 tune_quality left an invalid profile; warnings 0709 Character clip not in the .glb, 0710 Character model without skin/clips, 0711 `character` feature off) · WE-08xx release build (0800 over the size budget,
+shadows on cluster meshes work now); 0708 tune_quality left an invalid profile; warnings 0709 more fires than the effects budget draws, 0710 Character clip not in the .glb, 0711 Character model without
+skin/clips, 0712 `character` feature off, 0713 BoneSocket bone not in the model) · WE-08xx release build (0800 over the size budget,
 0801 wasm-opt missing). Full table with hints: docs/errors.md.
 
 ## Other commands
