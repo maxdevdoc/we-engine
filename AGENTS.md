@@ -3,6 +3,11 @@
 For *making a game* with `we` read `llms.txt` (or `llms-full.txt`, everything in one file). This note is for
 agents changing the engine (crates/, spikes/, docs/, tools/).
 
+**Read `docs/MAP.md` next** (5k tokens): which crate and file owns what, the big files, and every decision record's
+conclusion in one line. Then open only what your task touches, by range: the repository is ~500k tokens of Rust and
+~150k of docs, and reading "everything relevant" is what makes a task expensive. After adding, removing or renaming
+a source file or a decision record, run `python3 tools/gen-map.py` and commit `docs/MAP.md` (CI checks it).
+
 ## Checkouts and builds
 - **One worktree per task**: `git worktree add ../web-engine-wt/<task> -b <branch> main`. Several agents work at
   once; never edit another agent's worktree, and commit on your branch (the lead merges and pushes).
