@@ -1,0 +1,39 @@
+[package]
+name = "night-camp"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+# `we build` / `we snapshot` defaults for this crate (poses = PoseCatalog names in src/main.rs)
+[package.metadata.we]
+poses = "camp-clear,camp-rain,camp-snow,camp-fog,lake,forest,sit-by-fire,spiders"
+
+[dependencies]
+we = { path = "../../../crates/we", features = ["audio", "character"] }
+# no features: only lets `#[derive(Component)]` / `#[derive(Resource)]` resolve `bevy::ecs` (versions/features come from `we`)
+bevy = { version = "=0.20.1", default-features = false }
+
+# DOM HUD + extra touch buttons (the engine has no text/UI API); same version as the engine's lock
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+js-sys = "=0.3.107"
+
+# Standalone workspace. Profiles match the engine's so the shared target dir (.cargo/config.toml) reuses its build.
+[workspace]
+
+[profile.dev.package."*"]
+opt-level = 2
+
+[profile.release]
+opt-level = "z"
+lto = "off"
+codegen-units = 1
+strip = false
+panic = "abort"
+
+# `we build web` (iteration) uses this; `we build web --release` ships with fat LTO
+[profile.web-fast]
+inherits = "release"
+opt-level = "s"
+lto = "off"
+codegen-units = 16
+incremental = true

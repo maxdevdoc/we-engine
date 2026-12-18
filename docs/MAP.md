@@ -208,6 +208,7 @@ Open a file from this list at the part you need (`grep -n 'fn name'`, then read 
 | path | what |
 |---|---|
 | `bench/point-lab` | Point-light shadow lab (ADR 0023): a room with a door and a window, a table, a chair, a lamp; outside a crate |
+| `bench/showcase/game` | Night camp — a third-person walk around a lakeside forest camp at night, on `we`. |
 | `bench/walker/we` | Nightwalk — night forest walker on `we` (benchmark «Бродилка», attempt B). |
 | `bench/walker/we/tools/assetgen` | Nightwalk asset generator: every mesh of the scene is generated here from code (CC0 by construction). |
 | `bench/walker/we2` | «Поляна» — night walk to an abandoned log cabin by a lake (benchmark B2 on `we`). |
