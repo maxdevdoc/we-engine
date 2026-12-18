@@ -58,6 +58,8 @@ jobs:
         run: cargo test --locked -p we-cli -p we-mcp -p we-snapshot -p we-cluster
       - name: Tests (quality profiles and governor, without Bevy)
         run: cargo test --locked -p we-quality --no-default-features
+      - name: docs/MAP.md is fresh
+        run: python3 tools/gen-map.py --check
       - name: llms-full.txt is fresh and within 60k tokens (WE-0112)
         run: |
           cargo run --locked -q -p we-cli --bin we -- docs --check --json | tee docs.json
