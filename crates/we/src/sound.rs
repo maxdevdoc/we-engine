@@ -27,13 +27,18 @@ pub enum SoundKind {
     Crickets,
     /// Soft rain: high-passed noise with sparse drops (loop).
     Rain,
-    /// One footstep on forest floor: short low thump + crunchy noise (~0.18 s).
+    /// One footstep on forest floor (~0.26 s): a soft heel thud, a crackle of litter, a quieter toe scuff. The seed
+    /// picks one of the variants ([`Sounds`] keeps four and the walker rotates them: one sample repeated reads as a
+    /// machine).
     Step,
     /// Flashlight switch click (~0.03 s).
     Click,
 }
 
 const RATE: u32 = 22_050;
+const STEP_SECONDS: f32 = 0.26;
+/// Footstep variants kept by [`Sounds`].
+const STEP_VARIANTS: usize = 4;
 
 /// Sound asset: a [`SoundKind`] synthesized on the fly (no file, no decoder).
 #[derive(Asset, TypePath, Clone, Debug)]
@@ -45,7 +50,7 @@ pub struct Synth {
 impl Decodable for Synth {
     type Decoder = SynthDecoder;
     fn decoder(&self) -> SynthDecoder {
-        SynthDecoder { kind: self.kind, i: 0, rng: self.seed | 1, lp: 0.0, lp2: 0.0, hp_prev: 0.0, hp: 0.0 }
+        SynthDecoder { kind: self.kind, i: 0, seed: self.seed, rng: self.seed | 1, lp: 0.0, lp2: 0.0, hp_prev: 0.0, hp: 0.0 }
     }
 }
 
@@ -53,6 +58,7 @@ impl Decodable for Synth {
 pub struct SynthDecoder {
     kind: SoundKind,
     i: u64,
+    seed: u32,
     rng: u32,
     lp: f32,
     lp2: f32,
@@ -69,7 +75,7 @@ impl SynthDecoder {
     }
     fn len(&self) -> Option<u64> {
         match self.kind {
-            SoundKind::Step => Some((RATE as f32 * 0.18) as u64),
+            SoundKind::Step => Some((RATE as f32 * STEP_SECONDS) as u64),
             SoundKind::Click => Some((RATE as f32 * 0.03) as u64),
             _ => None,
         }
@@ -113,11 +119,29 @@ impl Iterator for SynthDecoder {
                 0.18 * self.hp + 0.6 * self.lp
             }
             SoundKind::Step => {
+                // per-variant character from the seed: weight of the heel, when the toe lands, how bright the litter is
+                let var = (self.seed % 97) as f32 / 97.0;
+                let var2 = (self.seed % 31) as f32 / 31.0;
+                // heel: a thud whose pitch falls 95 -> ~55 Hz, plus a short 180 Hz knock small speakers can play
+                let thud = (tau * (95.0 * t - 160.0 * t * t)).sin() * (-t * 50.0).exp();
+                let knock = (tau * (170.0 + 30.0 * var) * t).sin() * (-t * 95.0).exp();
+                // litter: band-passed noise (high-pass, then low-pass) chopped into ~3 ms grains of random loudness
                 let n = self.noise();
-                let env = (-t * 28.0).exp();
-                let thump = (tau * 70.0 * t).sin() * (-t * 40.0).exp();
-                self.lp += 0.25 * (n - self.lp);
-                (0.6 * thump + 0.5 * self.lp) * env
+                self.hp = 0.86 * (self.hp + n - self.hp_prev);
+                self.hp_prev = n;
+                self.lp += (0.30 + 0.25 * var2) * (self.hp - self.lp);
+                if self.i % 64 == 1 {
+                    let g = self.noise().abs();
+                    self.lp2 = g * g;
+                }
+                let toe_at = 0.085 + 0.04 * var;
+                let attack = (t * 250.0).min(1.0);
+                let heel_env = attack * (-t * 24.0).exp();
+                let toe_env = if t > toe_at { 0.55 * (-(t - toe_at) * 38.0).exp() } else { 0.0 };
+                let crunch = self.lp * (0.35 + 0.65 * self.lp2) * (heel_env + toe_env);
+                // fade the tail so the sample ends at zero
+                let tail = ((STEP_SECONDS - t) * 60.0).clamp(0.0, 1.0);
+                ((0.40 + 0.15 * var) * thud + 0.18 * knock + 0.9 * crunch) * tail
             }
             SoundKind::Click => {
                 let env = (-t * 220.0).exp();
@@ -147,6 +171,8 @@ impl Source for SynthDecoder {
 #[derive(Resource, Clone)]
 pub struct Sounds {
     handles: Vec<(SoundKind, Handle<Synth>)>,
+    /// Footstep variants ([`Sounds::step`]).
+    steps: Vec<Handle<Synth>>,
 }
 
 impl Sounds {
@@ -160,6 +186,11 @@ impl Sounds {
     /// One-shot, non-positional; the entity despawns when done.
     pub fn once(&self, kind: SoundKind, volume: f32) -> impl Bundle {
         (AudioPlayer(self.handle(kind)), PlaybackSettings::DESPAWN.with_volume(Volume::Linear(volume)))
+    }
+    /// One footstep: variant `n` of the four, at `speed` x pitch (the walker varies both so steps do not repeat).
+    pub fn step(&self, n: usize, volume: f32, speed: f32) -> impl Bundle {
+        let h = self.steps.get(n % self.steps.len().max(1)).cloned().unwrap_or_default();
+        (AudioPlayer(h), PlaybackSettings::DESPAWN.with_volume(Volume::Linear(volume)).with_speed(speed))
     }
     /// Looping, positional (3D panning/attenuation relative to the walker camera).
     pub fn at(&self, kind: SoundKind, pos: Vec3, volume: f32) -> impl Bundle {
@@ -176,7 +207,8 @@ pub(crate) fn build(app: &mut App) {
     let mut assets = app.world_mut().resource_mut::<Assets<Synth>>();
     let kinds = [SoundKind::Wind, SoundKind::Crickets, SoundKind::Rain, SoundKind::Step, SoundKind::Click];
     let handles = kinds.iter().enumerate().map(|(i, k)| (*k, assets.add(Synth { kind: *k, seed: 0x9E37_79B9 ^ (i as u32 * 7919) }))).collect();
-    app.insert_resource(Sounds { handles });
+    let steps = (0..STEP_VARIANTS).map(|i| assets.add(Synth { kind: SoundKind::Step, seed: 0x51ED_270B ^ (i as u32 * 104_729) })).collect();
+    app.insert_resource(Sounds { handles, steps });
     app.add_systems(Update, (attach_listener, walker_sounds));
 }
 
@@ -187,7 +219,8 @@ fn attach_listener(mut commands: Commands, cams: Query<Entity, (Added<crate::wal
     }
 }
 
-/// Footsteps every ~0.75 m walked (1 m running) and the flashlight click.
+/// Footsteps every ~0.9 m walked (1.45 m running: a runner's stride is longer, the cadence only a little faster)
+/// and the flashlight click.
 fn walker_sounds(
     mut commands: Commands,
     sounds: Res<Sounds>,
@@ -195,6 +228,7 @@ fn walker_sounds(
     walkers: Query<&GlobalTransform, With<crate::walker::Walker>>,
     mut last: Local<Option<Vec3>>,
     mut dist: Local<f32>,
+    mut count: Local<u32>,
     cfg: Res<crate::config::RunConfig>,
 ) {
     if cfg.deterministic() || cfg.run.is_some() {
@@ -208,10 +242,20 @@ fn walker_sounds(
         *dist += (p - l).xz().length();
     }
     *last = Some(p);
-    let stride = if input.run { 1.0 } else { 0.75 };
-    if *dist >= stride {
+    // a jump between poses is not a walk
+    if *dist > 4.0 {
         *dist = 0.0;
-        commands.spawn(sounds.once(SoundKind::Step, if input.run { 0.5 } else { 0.35 }));
+    }
+    let stride = if input.run { 1.45 } else { 0.9 };
+    if *dist >= stride {
+        *dist -= stride;
+        *count = count.wrapping_add(1);
+        // a cheap hash of the step number: which variant, +-12 % loudness, +-7 % pitch; left and right feet differ
+        let h = count.wrapping_mul(2_654_435_761);
+        let (a, b) = (((h >> 8) & 0xff) as f32 / 255.0, ((h >> 16) & 0xff) as f32 / 255.0);
+        let foot = if *count % 2 == 0 { 0.97 } else { 1.03 };
+        let volume = (if input.run { 0.42 } else { 0.28 }) * (0.88 + 0.24 * a);
+        commands.spawn(sounds.step((h >> 24) as usize, volume, foot * (0.93 + 0.14 * b)));
     }
 }
 
@@ -229,7 +273,15 @@ mod tests {
             assert!(rms > 0.005 && v.iter().all(|x| x.abs() <= 1.0), "{k:?} rms {rms}");
         }
         let step: Vec<f32> = Synth { kind: SoundKind::Step, seed: 1 }.decoder().collect();
-        assert_eq!(step.len(), (RATE as f32 * 0.18) as usize);
+        assert_eq!(step.len(), (RATE as f32 * STEP_SECONDS) as usize);
+        // audible, not clipped, silent at the end (no click), and the variants differ
+        let rms = |v: &[f32]| (v.iter().map(|x| x * x).sum::<f32>() / v.len() as f32).sqrt();
+        let peak = step.iter().fold(0.0f32, |m, x| m.max(x.abs()));
+        assert!(rms(&step) > 0.02 && peak < 0.98, "rms {} peak {peak}", rms(&step));
+        assert!(step[step.len() - 1].abs() < 0.01 && step[0].abs() < 0.05);
+        let other: Vec<f32> = Synth { kind: SoundKind::Step, seed: 0x51ED_270B ^ 104_729 }.decoder().collect();
+        let diff: Vec<f32> = step.iter().zip(&other).map(|(a, b)| a - b).collect();
+        assert!(rms(&diff) > 0.01, "variants are the same sample");
         assert!(Synth { kind: SoundKind::Click, seed: 1 }.decoder().total_duration().is_some());
     }
 }

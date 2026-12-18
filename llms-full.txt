@@ -380,7 +380,7 @@ fn setup(mut commands: Commands) {
     let hero = commands.spawn((Walker::at(0.0, 0.0), ThirdPerson { action_buttons: true, ..default() }, Character::new("hero.glb"))).id();
     let grip = Transform::from_xyz(0.0, 0.09, 0.03).with_rotation(Quat::from_rotation_x(std::f32::consts::FRAC_PI_2));
     commands.spawn((Prop::new("sword.glb"), BoneSocket::new("hand_r").offset(grip), Blade, ChildOf(hero)));
-    let strap = Transform::from_xyz(0.05, 0.14, 0.0).with_rotation(Quat::from_rotation_y(std::f32::consts::FRAC_PI_2));
+    let strap = Transform::from_xyz(0.05, 0.14, 0.0).with_rotation(Quat::from_rotation_y(-std::f32::consts::FRAC_PI_2));
     commands.spawn((Prop::new("shield.glb"), BoneSocket::new("lowerarm_l").offset(strap), ChildOf(hero)));
     for i in 0..6 {
         let a = i as f32;
@@ -1380,6 +1380,10 @@ pub struct ThirdPerson {
     pub jump_height: f32,
     /// Fall acceleration of the jump, m/s².
     pub gravity: f32,
+    /// The camera swings behind the body while it moves: how fast the orbit eases toward the body's facing, 1/s
+    /// (0 = never, the camera turns only by mouse / drag). It waits 0.6 s after the last look input and does not
+    /// swing round when the body runs toward the camera.
+    pub follow: f32,
     /// Show the touch ATK and BLK buttons (they fill `WalkInput::attack` / `block`, like the mouse buttons and J / K).
     pub action_buttons: bool,
     /// State: world yaw the body faces (radians, 0 = toward -Z). Yours to set while a free pose is pinned.
@@ -1881,7 +1885,9 @@ pub enum SoundKind {
     Crickets,
     /// Soft rain: high-passed noise with sparse drops (loop).
     Rain,
-    /// One footstep on forest floor: short low thump + crunchy noise (~0.18 s).
+    /// One footstep on forest floor (~0.26 s): a soft heel thud, a crackle of litter, a quieter toe scuff. The seed
+    /// picks one of the variants ([`Sounds`] keeps four and the walker rotates them: one sample repeated reads as a
+    /// machine).
     Step,
     /// Flashlight switch click (~0.03 s).
     Click,
@@ -1896,6 +1902,8 @@ impl Sounds {
     pub fn ambient(&self, kind: SoundKind, volume: f32) -> impl Bundle;
     /// One-shot, non-positional; the entity despawns when done.
     pub fn once(&self, kind: SoundKind, volume: f32) -> impl Bundle;
+    /// One footstep: variant `n` of the four, at `speed` x pitch (the walker varies both so steps do not repeat).
+    pub fn step(&self, n: usize, volume: f32, speed: f32) -> impl Bundle;
     /// Looping, positional (3D panning/attenuation relative to the walker camera).
     pub fn at(&self, kind: SoundKind, pos: Vec3, volume: f32) -> impl Bundle;
 }

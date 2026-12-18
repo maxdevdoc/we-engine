@@ -38,7 +38,7 @@ the repository is ~500k tokens of Rust and ~150k tokens of docs.
 
 | crate | what it is | lines of Rust |
 |---|---|---|
-| `we` | # we — 3D games for the web (WebGPU PWA) written by agents | 6009 |
+| `we` | # we — 3D games for the web (WebGPU PWA) written by agents | 6103 |
 | `we-cli` | `we`: build, serve and run the engine on real targets; every result is JSON, every failure a `WE-xxxx` code | 6715 |
 | `we-cluster` | `we-cluster`: offline cluster LOD DAG builder ("Nanite-lite" for WebGPU without 64-bit atomics) | 8292 |
 | `we-clusters-bevy` | `we-clusters-bevy`: GPU cluster LOD ("Nanite-lite") runtime for Bevy 0.20 on WebGPU. | 5868 |
@@ -64,11 +64,11 @@ Open a file from this list at the part you need (`grep -n 'fn name'`, then read 
 | `src/snapshot.rs` | 472 | Named camera poses: deterministic snapshots (`?pose=x&snapshot=1`, used by `we snapshot`), pinned views |
 | `src/web.rs` | 467 | Page bridge. On wasm the probe lives in a wasm-bindgen `inline_js` module: it is imported (and its top level |
 | `src/world.rs` | 422 | Scene helpers: terrain heightfield, scattering, colliders, night atmosphere (fog + ambient), moonlight. |
+| `src/third_person.rs` | 413 | Third-person player: [`ThirdPerson`] next to a [`Walker`] turns the first-person walker into a body you see |
 | `src/lib.rs` | 409 | # we — 3D games for the web (WebGPU PWA) written by agents |
 | `src/walker.rs` | 380 | First-person walker: desktop WASD + mouse look (pointer lock on click), Shift run, F flashlight; |
-| `src/third_person.rs` | 371 | Third-person player: [`ThirdPerson`] next to a [`Walker`] turns the first-person walker into a body you see |
+| `src/sound.rs` | 287 | Sound (feature `audio`): procedural sounds on Bevy audio (rodio → cpal → WebAudio on the web), so a game |
 | `src/config.rs` | 241 | Run configuration: page URL query (web) or `--k v` args / `WE_QUERY` (native), device profile choice. |
-| `src/sound.rs` | 235 | Sound (feature `audio`): procedural sounds on Bevy audio (rodio → cpal → WebAudio on the web), so a game |
 | `src/weather.rs` | 158 | Weather and fire: the [`Weather`] resource (`Clear / Fog / Rain / Snow`, intensity, wind) and the [`Fire`] |
 
 ### we-cli (+3 smaller files)
@@ -208,6 +208,7 @@ Open a file from this list at the part you need (`grep -n 'fn name'`, then read 
 | path | what |
 |---|---|
 | `bench/point-lab` | Point-light shadow lab (ADR 0023): a room with a door and a window, a table, a chair, a lamp; outside a crate |
+| `bench/showcase/game` | Night camp — a third-person walk around a lakeside forest camp at night, on `we`. |
 | `bench/walker/we` | Nightwalk — night forest walker on `we` (benchmark «Бродилка», attempt B). |
 | `bench/walker/we/tools/assetgen` | Nightwalk asset generator: every mesh of the scene is generated here from code (CC0 by construction). |
 | `bench/walker/we2` | «Поляна» — night walk to an abandoned log cabin by a lake (benchmark B2 on `we`). |

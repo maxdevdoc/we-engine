@@ -84,7 +84,7 @@ fn setup(mut commands: Commands, assets: Res<AssetServer>, cfg: Res<RunConfig>) 
 const SWORD_POS: [f32; 3] = [0.0, 0.09, 0.03];
 const SWORD_ROT: [f32; 3] = [90.0, 0.0, 0.0];
 const SHIELD_POS: [f32; 3] = [0.05, 0.14, 0.0];
-const SHIELD_ROT: [f32; 3] = [0.0, 90.0, 0.0];
+const SHIELD_ROT: [f32; 3] = [0.0, -90.0, 0.0]; // face outward (90 put the painted face against the body)
 
 /// Once the terrain is in: cabin (a wall for the camera), trees and rocks (footprints), poses around the spawn point.
 fn populate(mut commands: Commands, ground: Res<Heightfield>, cfg: Res<RunConfig>, assets: Res<AssetServer>, mut meshes: ResMut<Assets<Mesh>>, mut mats: ResMut<Assets<StandardMaterial>>, mut walkers: Query<&mut Walker>) {
