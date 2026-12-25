@@ -530,3 +530,12 @@ fn a_down_step_that_lowers_gpu_time_is_kept() {
     assert!(gov.level() >= 2 && gov.level() < gov.max_level(), "rung {}: {:#?}", gov.level(), gov.decisions());
     assert!(gov.p95().unwrap() <= gov.thresholds(we_quality::Source::Gpu).0, "{:?}", gov.p95());
 }
+
+#[test]
+fn browser_throttling_is_not_load() {
+    use we_quality::governor::throttled;
+    assert!(throttled(1000.0, Some(40.0)), "covered window: 1 frame/s, GPU idle in between");
+    assert!(!throttled(33.0, Some(30.0)) && !throttled(120.0, Some(20.0)), "ordinary and CPU-bound frames count");
+    assert!(!throttled(900.0, Some(850.0)), "a scene that really takes this long must step down");
+    assert!(!throttled(1000.0, None), "without GPU time nobody can tell: count it");
+}

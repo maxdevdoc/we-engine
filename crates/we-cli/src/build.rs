@@ -121,6 +121,36 @@ pub fn build_web(o: &BuildOpts) -> WeResult<Value> {
         ));
     }
 
+    // wasm-bindgen: missing or of another version should fail before the compile, not after it
+    let wb = std::env::var("WE_WASM_BINDGEN")
+        .ok()
+        .map(PathBuf::from)
+        .or_else(|| which("wasm-bindgen"))
+        .ok_or_else(|| WeError::new("WE-0101", "wasm-bindgen not in PATH or ~/.cargo/bin"))?;
+    let wb_ver = Command::new(&wb)
+        .arg("--version")
+        .output()
+        .ok()
+        .map(|o| {
+            String::from_utf8_lossy(&o.stdout)
+                .trim()
+                .rsplit(' ')
+                .next()
+                .unwrap_or("")
+                .to_string()
+        })
+        .unwrap_or_default();
+    if let Some(lv) = lock_version(&o.root, "wasm-bindgen")
+        && !wb_ver.is_empty()
+        && wb_ver != lv
+    {
+        return Err(WeError::new(
+            "WE-0102",
+            format!("wasm-bindgen CLI {wb_ver} != crate {lv} in Cargo.lock"),
+        )
+        .detail(json!({ "cli": wb_ver, "lock": lv, "path": wb })));
+    }
+
     // 1. cargo
     let mut cmd = env_cmd("WE_CARGO", "cargo");
     if cmd[0] == "cargo" && which("cargo").is_some() {
@@ -271,34 +301,6 @@ pub fn build_web(o: &BuildOpts) -> WeResult<Value> {
     }
 
     // 2. wasm-bindgen
-    let wb = std::env::var("WE_WASM_BINDGEN")
-        .ok()
-        .map(PathBuf::from)
-        .or_else(|| which("wasm-bindgen"))
-        .ok_or_else(|| WeError::new("WE-0101", "wasm-bindgen not in PATH or ~/.cargo/bin"))?;
-    let wb_ver = Command::new(&wb)
-        .arg("--version")
-        .output()
-        .ok()
-        .map(|o| {
-            String::from_utf8_lossy(&o.stdout)
-                .trim()
-                .rsplit(' ')
-                .next()
-                .unwrap_or("")
-                .to_string()
-        })
-        .unwrap_or_default();
-    if let Some(lv) = lock_version(&o.root, "wasm-bindgen")
-        && !wb_ver.is_empty()
-        && wb_ver != lv
-    {
-        return Err(WeError::new(
-            "WE-0102",
-            format!("wasm-bindgen CLI {wb_ver} != crate {lv} in Cargo.lock"),
-        )
-        .detail(json!({ "cli": wb_ver, "lock": lv, "path": wb })));
-    }
     if o.dist.exists() {
         if !o.dist.starts_with(&o.root) {
             return Err(WeError::new(

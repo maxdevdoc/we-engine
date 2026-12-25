@@ -1,0 +1,9 @@
+# LF everywhere, also with core.autocrlf=true (Git for Windows): shell scripts and lock files break with CRLF.
+* text=auto eol=lf
+*.jpg binary
+*.png binary
+*.webp binary
+*.ktx2 binary
+*.wecl binary
+*.welm binary
+*.weprobe binary

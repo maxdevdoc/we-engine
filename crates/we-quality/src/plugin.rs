@@ -271,6 +271,9 @@ fn govern(
         return;
     }
     let frame_ms = dt * 1000.0;
+    if wall_ms.is_some_and(|ms| crate::governor::throttled(ms, t.gpu_last())) {
+        return;
+    }
     if let Some(ms) = wall_ms {
         gov.observe_frame(ms);
     }

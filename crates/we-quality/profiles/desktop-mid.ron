@@ -1,4 +1,5 @@
-// Mid desktop: RTX 3060 / RX 6600 class, 1920x1080 at dpr 1, Chrome (WebGPU on D3D12/Vulkan). Not measured.
+// Mid desktop: RTX 3060 / RX 6600 class, 1920x1080 at dpr 1, Chrome (WebGPU on D3D12/Vulkan). Picked on every
+// Windows and Linux PC. Not measured by us; an outside report (RTX 3060, 1600x900, mac-m1 profile): GPU p95 3.7-6.3 ms.
 (
   id: "desktop-mid",
   name: "Desktop mid-range dGPU (RTX 3060 class), Chrome",

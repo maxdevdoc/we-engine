@@ -54,7 +54,7 @@ Ranges: `WE-00xx` page/browser, `WE-01xx` build, `WE-02xx` dev server, `WE-03xx`
 
 | Code | What | Hint |
 |---|---|---|
-| **WE-0300** | unknown device name | Use one of `we devices` names: mac-chrome, mac-safari, iphone (or iphone:<name\|udid>). |
+| **WE-0300** | unknown device name | Use one of `we devices` names: mac-chrome, mac-safari, win-chrome (on Windows), iphone (or iphone:<name\|udid>). |
 | **WE-0301** | device not found or not connected | For iPhone: connect by cable or same Wi-Fi, unlock, Developer Mode on, trust this Mac; check `xcrun devicectl list devices`. A paired phone that only dropped off the network (locked, Wi-Fi asleep: `tunnel unavailable`) is waited for up to 45 s (`WE_DEVICE_WAIT_S`, 0 = no wait) while `we run` pokes its tunnel: unlock it and keep the screen on. For Mac browsers: install the app. |
 | **WE-0302** | timed out waiting for the final report | The page never posted frame numbers. Look at `stages` (last stage reached) and `errors`. Common causes: WebGPU off (WE-0001), shader error (WE-0002/3), tab in background, device locked. Raise --timeout for cold iPhone starts (pipelines ~6 s). |
 | **WE-0303** | failed to open the page on the device | Check the browser app exists (`we devices`) and the command in `cmd`. For iPhone the device must be unlocked and paired; run the printed devicectl command manually to see its error. |

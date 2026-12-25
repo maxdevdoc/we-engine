@@ -32,7 +32,7 @@ we — engine CLI for agents (JSON out, WE-xxxx errors with hints)
          [--net <Mbit/s>[,<latency ms>]]   shape static files like a phone on Wi-Fi (e.g. --net 20,40); also on run/snapshot
          --https checks the leaf covers this Mac's current IPs (+ localhost, <name>.local) and reissues
          it with the dev CA next to it (ca.crt/ca.key, via openssl) when not; old leaf kept as .bak-<ms>.
-  we run --device <mac-chrome|mac-safari|iphone[:<udid|name>]> [--query 'k=v&..'] [--timeout <s>]
+  we run --device <mac-chrome|mac-safari|win-chrome|iphone[:<udid|name>]> [--query 'k=v&..'] [--timeout <s>]
          [--port <p>] [--host <ip>] [--dry-run] [--keep-open] [--json]
          (the browser tab it opened is closed after the report unless --keep-open)
   we devices [--json]
@@ -44,7 +44,7 @@ we — engine CLI for agents (JSON out, WE-xxxx errors with hints)
          --emulate = desktop Chrome at the profile's resolution with its start knobs (estimate, no device);
          --run = take the governor's knobs from a finished device run. Mac: 5 poses ~10 min, --poses start ~3 min, --skip-flip ~2 min.
   we errors [<WE-code>]
-  we snapshot --device <mac-chrome|mac-safari|iphone|native> [--poses start,cabin,forest] [--ref <dir>]
+  we snapshot --device <mac-chrome|mac-safari|win-chrome|iphone|native> [--poses start,cabin,forest] [--ref <dir>]
          [--max-mean 0.001] [--max-p95 X] [--update-ref] [--timeout <s>] [--port <p>] [--host <ip>]
          [--query 'k=v'] [--bin <native binary>] [--keep-open] [--json]
   we new <name> [--template walker] [--dir <parent>] [--engine <checkout>] [--force] [--member] [--json]
@@ -280,7 +280,7 @@ pub fn execute(argv: &[String]) -> WeResult<Value> {
             ])?;
             let device = a
                 .get("device")
-                .ok_or_else(|| WeError::new("WE-0400", "--device is required (mac-chrome|mac-safari|iphone|native)"))?;
+                .ok_or_else(|| WeError::new("WE-0400", "--device is required (mac-chrome|mac-safari|win-chrome|iphone|native)"))?;
             let mut o = snapshot::SnapOpts::defaults(&root, &device);
             new::snapshot_defaults(&mut o);
             if let Some(p) = a.get("poses") {

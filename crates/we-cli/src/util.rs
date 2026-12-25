@@ -66,23 +66,52 @@ pub fn state_dir(root: &Path) -> PathBuf {
     root.join(".we")
 }
 
+/// File names a program may have on disk: Windows has `wasm-bindgen.exe` and `npx.cmd` (next to a shell script `npx`
+/// that Windows cannot start, so the bare name comes last there).
+fn exe_names(name: &str, windows: bool) -> Vec<String> {
+    let mut v = vec![name.to_string()];
+    if windows && Path::new(name).extension().is_none_or(|e| !["exe", "cmd", "bat"].iter().any(|x| e.eq_ignore_ascii_case(x))) {
+        v.splice(0..0, ["exe", "cmd", "bat"].map(|x| format!("{name}.{x}")));
+    }
+    v
+}
+
+/// A path as text for TOML files, scripts and commands: forward slashes and no `\\?\` prefix (what `canonicalize`
+/// returns on Windows; cargo, sh and TOML strings cannot take it). Unchanged elsewhere.
+pub fn path_text(p: &Path) -> String {
+    let s = p.display().to_string();
+    if cfg!(windows) { win_path_text(&s) } else { s }
+}
+
+/// `canonicalize` in the [`path_text`] form (git, cargo and sh get these paths); the path itself when it does not exist.
+pub fn canonical(p: &Path) -> PathBuf {
+    p.canonicalize().map(|c| PathBuf::from(path_text(&c))).unwrap_or_else(|_| p.to_path_buf())
+}
+
+fn win_path_text(s: &str) -> String {
+    let s = match s.strip_prefix(r"\\?\UNC\") {
+        Some(share) => format!(r"\\{share}"),
+        None => s.strip_prefix(r"\\?\").unwrap_or(s).to_string(),
+    };
+    s.replace('\\', "/")
+}
+
 pub fn which(name: &str) -> Option<PathBuf> {
-    if name.contains('/') {
-        let p = PathBuf::from(name);
-        return p.is_file().then_some(p);
+    let names = exe_names(name, cfg!(windows));
+    if name.contains('/') || (cfg!(windows) && name.contains('\\')) {
+        return names.into_iter().map(PathBuf::from).find(|p| p.is_file());
     }
     let path = std::env::var_os("PATH").unwrap_or_default();
     let mut dirs: Vec<PathBuf> = std::env::split_paths(&path).collect();
-    if let Some(h) = std::env::var_os("HOME") {
-        dirs.push(PathBuf::from(&h).join(".cargo/bin"));
-    }
+    dirs.push(home().join(".cargo/bin"));
     dirs.push("/opt/homebrew/bin".into());
     dirs.push("/usr/local/bin".into());
-    dirs.into_iter().map(|d| d.join(name)).find(|p| p.is_file())
+    dirs.iter().flat_map(|d| names.iter().map(|n| d.join(n))).find(|p| p.is_file())
 }
 
 pub fn home() -> PathBuf {
     std::env::var_os("HOME")
+        .or_else(|| std::env::var_os("USERPROFILE")) // Windows outside Git Bash
         .map(PathBuf::from)
         .unwrap_or_else(|| PathBuf::from("/"))
 }
@@ -102,4 +131,20 @@ pub fn file_len(p: &Path) -> u64 {
 
 pub fn round1(x: f64) -> f64 {
     (x * 10.0).round() / 10.0
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn windows_programs_and_paths() {
+        assert_eq!(exe_names("wasm-bindgen", true), ["wasm-bindgen.exe", "wasm-bindgen.cmd", "wasm-bindgen.bat", "wasm-bindgen"]);
+        assert_eq!(exe_names("E:/bin/brotli.EXE", true), ["E:/bin/brotli.EXE"]);
+        assert_eq!(exe_names("wasm-bindgen", false), ["wasm-bindgen"]);
+        assert_eq!(win_path_text(r"\\?\E:\we-engine\target"), "E:/we-engine/target");
+        assert_eq!(win_path_text(r"\\?\UNC\nas\we"), "//nas/we");
+        assert_eq!(win_path_text(r"..\..\we-engine\crates\we"), "../../we-engine/crates/we");
+        assert!(which("cargo").is_some(), "cargo runs this test, so it is findable");
+    }
 }

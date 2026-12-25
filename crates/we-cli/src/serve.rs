@@ -267,6 +267,20 @@ pub fn start(o: &ServeOpts) -> WeResult<ServerInfo> {
     Ok(info)
 }
 
+#[cfg(not(windows))]
+fn pid_alive(pid: u64) -> bool {
+    std::process::Command::new("kill").args(["-0", &pid.to_string()]).stderr(std::process::Stdio::null()).status().is_ok_and(|s| s.success())
+}
+
+#[cfg(windows)]
+fn pid_alive(pid: u64) -> bool {
+    // tasklist succeeds either way; the row (CSV: "we.exe","1234",...) is there only for a live process
+    std::process::Command::new("tasklist")
+        .args(["/FI", &format!("PID eq {pid}"), "/FO", "CSV", "/NH"])
+        .output()
+        .is_ok_and(|o| String::from_utf8_lossy(&o.stdout).contains(&format!("\"{pid}\"")))
+}
+
 /// Live servers registered in .we/serve-*.json (pid alive and port accepting).
 pub fn live_servers(root: &Path) -> Vec<ServerInfo> {
     let mut v = vec![];
@@ -286,12 +300,7 @@ pub fn live_servers(root: &Path) -> Vec<ServerInfo> {
         let (Some(port), Some(pid)) = (j["port"].as_u64(), j["pid"].as_u64()) else {
             continue;
         };
-        let alive = pid as u32 == std::process::id()
-            || std::process::Command::new("kill")
-                .args(["-0", &pid.to_string()])
-                .stderr(std::process::Stdio::null())
-                .status()
-                .is_ok_and(|s| s.success());
+        let alive = pid as u32 == std::process::id() || pid_alive(pid);
         let open = TcpStream::connect_timeout(
             &([127, 0, 0, 1], port as u16).into(),
             Duration::from_millis(300),
@@ -720,7 +729,8 @@ fn route<S: Read + Write>(ctx: &Ctx, s: &mut S, req: &Req, ip: &str) -> std::io:
                 return respond(s, 200, "text/html", &[("Cache-Control", "no-store")], STALE_TAB_HTML.as_bytes(), head);
             }
             served_beacon(ctx, req, rel, ip);
-            if rel.split('/').any(|seg| {
+            // `\` and `:` separate path parts on Windows (`..\secret`, `C:secret`); no file of a dist has them
+            if rel.contains(['\\', ':']) || rel.split('/').any(|seg| {
                 seg == ".." || seg.starts_with('.') && seg.len() > 1 && seg != ".well-known"
             }) {
                 return respond(s, 403, "text/plain", &[], b"forbidden", head);
@@ -828,6 +838,11 @@ mod tests {
             )
             .starts_with("HTTP/1.1 403")
         );
+        for p in ["..%5Csecret", "C:secret"] {
+            assert!(req(port, format!("GET /{p} HTTP/1.1\r\nConnection: close\r\n\r\n").as_bytes()).starts_with("HTTP/1.1 403"), "{p}");
+        }
+        assert_eq!(live_servers(&root).len(), 1, "this process is alive and listening");
+        assert!(pid_alive(std::process::id() as u64) && !pid_alive(999_999_999));
         let body = br#"{"stage":"boot","t":1}"#;
         let raw = format!(
             "POST /report HTTP/1.1\r\nReferer: http://localhost:{port}/?run=abc&q=1\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",

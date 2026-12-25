@@ -5,7 +5,7 @@
 
 ## we
 
-> Open 3D engine for AI agents: Rust + Bevy 0.20 + wgpu -> WASM/WebGPU PWA (Mac browsers, iPhone Safari).
+> Open 3D engine for AI agents: Rust + Bevy 0.20 + wgpu -> WASM/WebGPU PWA (Mac browsers, Windows Chrome, iPhone Safari).
 > You write a small Rust game on one prelude (`use we::prelude::*`); the engine brings WebGPU fixes,
 > cluster LOD ("Nanite-lite") for heavy scenes, a quality governor per device, a first-person walker,
 > a PWA shell, and a page probe. You never work blind: every build/run/snapshot returns JSON with numbers,
@@ -68,7 +68,8 @@ we errors WE-0501                 # [we_errors] hint for a code; fix the FIRST f
 ### Rules
 1. Never claim "done" without a `we run` (`ok:true`, numbers inside the budget) AND a `we snapshot` whose PNGs
    you opened and looked at (`.we/snapshots/<run>/<pose>.png`). Report the measured numbers, not estimates.
-2. Measure on the device the user cares about: `mac-chrome`, `mac-safari` (strictest desktop WGSL),
+2. Measure on the device the user cares about: `mac-chrome`, `mac-safari` (strictest desktop WGSL), `win-chrome` (on
+   Windows, instead of `mac-chrome` in every command here; run the `.sh` scripts in Git Bash),
    `iphone` (the real target; `we devices`). Desktop numbers say nothing about a phone.
 3. No custom index.html logic: the shell from `we new` is complete (probe, touch UI, PWA). Keep canvas `#we`.
 4. WebKit WGSL quirks (WE-0002) are fixed by the engine (WeCompatPlugin, first in WePlugins). Custom WGSL:
@@ -108,7 +109,7 @@ fn populate(mut commands: Commands, ground: Res<Heightfield>, assets: Res<AssetS
 
 ### Prelude (we::prelude, ≤150 names; everything else of Bevy at `we::bevy::…`)
 - App: `we::app(title) -> App`, `WePlugins::new(title).profile(Profile::IPhone15)`, `Profile` (Auto = `?profile=`
-  or user agent: iPhone -> iphone-15, else mac-m1), `RunConfig` (resource; `cfg.get("myflag")` reads `?myflag=`), `WeError`.
+  or user agent: iPhone -> by its screen, Windows/Linux PC -> desktop-mid, else mac-m1), `RunConfig` (resource; `cfg.get("myflag")` reads `?myflag=`), `WeError`.
   `WePlugins::new(title).tune_quality(fn)`: your game's say in the governor (see "Tuning the governor" below).
 - World: `Terrain` (marker on the ground ClusterMesh) -> `Heightfield` resource (`height(x,z)`, `bounds()`,
   `scatter(..)`, `flat(y, half)`); `Rng::new(seed).range(a,b)`; `Collider::Circle(r)` / `Collider::Rect(half_xz)`
@@ -877,7 +878,8 @@ Private fields are omitted (build such structs with their constructors or `..def
 // crates/we/src/config.rs
 /// Device profile the quality governor and budgets target (`crates/we-quality/profiles/*.ron`).
 /// `Auto`: `?profile=<id>` if given; else on an iPhone the profile for its screen ([`Profile::iphone_for_screen`]:
-/// Safari's user agent names no model), `iphone-15` on an iPad, `android-mid` on Android, `mac-m1` otherwise.
+/// Safari's user agent names no model), `iphone-15` on an iPad, `android-mid` on Android, `desktop-mid` on Windows and
+/// Linux PCs, `mac-m1` otherwise.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub enum Profile {
     Auto,
@@ -2075,7 +2077,7 @@ Ranges: `WE-00xx` page/browser, `WE-01xx` build, `WE-02xx` dev server, `WE-03xx`
 
 | Code | What | Hint |
 |---|---|---|
-| **WE-0300** | unknown device name | Use one of `we devices` names: mac-chrome, mac-safari, iphone (or iphone:<name\|udid>). |
+| **WE-0300** | unknown device name | Use one of `we devices` names: mac-chrome, mac-safari, win-chrome (on Windows), iphone (or iphone:<name\|udid>). |
 | **WE-0301** | device not found or not connected | For iPhone: connect by cable or same Wi-Fi, unlock, Developer Mode on, trust this Mac; check `xcrun devicectl list devices`. A paired phone that only dropped off the network (locked, Wi-Fi asleep: `tunnel unavailable`) is waited for up to 45 s (`WE_DEVICE_WAIT_S`, 0 = no wait) while `we run` pokes its tunnel: unlock it and keep the screen on. For Mac browsers: install the app. |
 | **WE-0302** | timed out waiting for the final report | The page never posted frame numbers. Look at `stages` (last stage reached) and `errors`. Common causes: WebGPU off (WE-0001), shader error (WE-0002/3), tab in background, device locked. Raise --timeout for cold iPhone starts (pipelines ~6 s). |
 | **WE-0303** | failed to open the page on the device | Check the browser app exists (`we devices`) and the command in `cmd`. For iPhone the device must be unlocked and paired; run the printed devicectl command manually to see its error. |

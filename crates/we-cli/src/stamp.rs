@@ -39,7 +39,7 @@ pub fn engine_dir(root: &Path, web_dir: &Path) -> Option<PathBuf> {
                 let p = rest.split('"').nth(1)?;
                 let we = pkg.join(p);
                 if let Some(e) = we.parent().and_then(|c| c.parent()) {
-                    return Some(e.canonicalize().unwrap_or_else(|_| e.to_path_buf()));
+                    return Some(crate::util::canonical(e));
                 }
             }
         }
@@ -183,7 +183,7 @@ mod tests {
 
     #[test]
     fn stamp_follows_content_and_engine_dir_resolves() {
-        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..").canonicalize().unwrap();
+        let root = crate::util::canonical(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../.."));
         let a = engine_stamp(&root);
         assert_eq!(a.len(), 16);
         assert_eq!(a, engine_stamp(&root));

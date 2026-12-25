@@ -6,7 +6,7 @@
 //! used for `we build` / `we snapshot` defaults (package, web dir, poses, reference dir, native binary).
 
 use crate::errors::{WeError, WeResult};
-use crate::util::which;
+use crate::util::{canonical, path_text, which};
 use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -28,7 +28,7 @@ fn engine_root(flag: Option<&str>) -> PathBuf {
         .map(PathBuf::from)
         .or_else(|| std::env::var_os("WE_ENGINE").map(PathBuf::from))
         .unwrap_or_else(|| Path::new(env!("CARGO_MANIFEST_DIR")).join("../.."));
-    p.canonicalize().unwrap_or(p)
+    canonical(&p)
 }
 
 /// Crate names a game cannot take: Rust/Bevy names and every package of the engine workspace (a game named
@@ -69,7 +69,8 @@ fn title_of(n: &str) -> String {
         .join(" ")
 }
 
-/// Relative path from `from` (dir) to `to`, both absolute.
+/// Relative path from `from` (dir) to `to`, both absolute (`to` itself when they share only the root or, on
+/// Windows, not even the drive).
 fn relative(from: &Path, to: &Path) -> PathBuf {
     let (a, b): (Vec<_>, Vec<_>) = (from.components().collect(), to.components().collect());
     let common = a.iter().zip(&b).take_while(|(x, y)| x == y).count();
@@ -95,7 +96,7 @@ fn enclosing_workspace(dir: &Path) -> Option<PathBuf> {
 
 /// `dir` appears in the `members` list of the workspace at `ws`.
 fn listed_member(ws: &Path, dir: &Path) -> bool {
-    let rel = relative(ws, dir).display().to_string();
+    let rel = path_text(&relative(ws, dir));
     std::fs::read_to_string(ws.join("Cargo.toml")).is_ok_and(|t| t.contains(&format!("\"{rel}\"")))
 }
 
@@ -145,7 +146,7 @@ pub fn new_cmd(a: &crate::Args) -> WeResult<Value> {
     let cwd = std::env::current_dir().map_err(|e| WeError::new("WE-0107", e.to_string()))?;
     let parent = a.get("dir").map(PathBuf::from).map(|p| if p.is_absolute() { p } else { cwd.join(p) }).unwrap_or(cwd);
     std::fs::create_dir_all(&parent).map_err(|e| WeError::new("WE-0108", format!("{}: {e}", parent.display())))?;
-    let parent = parent.canonicalize().unwrap_or(parent);
+    let parent = canonical(&parent);
     let dir = parent.join(&name);
     if dir.exists() && std::fs::read_dir(&dir).is_ok_and(|mut d| d.next().is_some()) && !a.has("force") {
         return Err(WeError::new("WE-0400", format!("{} exists and is not empty (use --force to overwrite template files)", dir.display())));
@@ -167,14 +168,14 @@ pub fn new_cmd(a: &crate::Args) -> WeResult<Value> {
         s.replace("{{title}}", &title)
             .replace("{{name}}", &name)
             .replace("{{crate}}", &crate_name)
-            .replace("{{engine_rel}}", &relative(&dir, &engine).display().to_string())
-            .replace("{{engine}}", &engine.display().to_string())
+            .replace("{{engine_rel}}", &path_text(&relative(&dir, &engine)))
+            .replace("{{engine}}", &path_text(&engine))
     };
     let mut cargo = format!(
         "[package]\nname = \"{name}\"\nversion = \"0.1.0\"\nedition = \"2024\"\npublish = false\n\n\
          # `we build` / `we snapshot` defaults for this crate (poses = PoseCatalog names in src/main.rs)\n\
          [package.metadata.we]\nposes = \"{POSES}\"\n\n[dependencies]\nwe = {{ path = \"{}\", features = [\"audio\"] }}\n# no features: only lets `#[derive(Component)]` / `#[derive(Resource)]` resolve `bevy::ecs` (versions/features come from `we`)\nbevy = {{ version = \"=0.20.1\", default-features = false }}\n",
-        we_path.display()
+        path_text(&we_path)
     );
     if workspace.is_none() {
         cargo.push_str(
@@ -203,7 +204,7 @@ pub fn new_cmd(a: &crate::Args) -> WeResult<Value> {
             ".cargo/config.toml".into(),
             format!(
                 "# Shares the engine's build directory: Bevy and the engine crates compile once for all games.\n# Remove this file for a private target/ (first build then takes much longer).\n[build]\ntarget-dir = \"{}\"\n",
-                engine.join("target").display()
+                path_text(&engine.join("target"))
             )
             .into_bytes(),
         ));
@@ -246,7 +247,7 @@ pub fn new_cmd(a: &crate::Args) -> WeResult<Value> {
         };
     }
     if let Some(ws) = &workspace {
-        warnings.push(json!({ "note": format!("{} is inside the workspace {}: add \"{}\" to its [workspace] members", dir.display(), ws.display(), relative(ws, &dir).display()) }));
+        warnings.push(json!({ "note": format!("{} is inside the workspace {}: add \"{}\" to its [workspace] members", path_text(&dir), path_text(ws), path_text(&relative(ws, &dir))) }));
     }
     Ok(json!({
         "ok": true,
@@ -260,11 +261,11 @@ pub fn new_cmd(a: &crate::Args) -> WeResult<Value> {
         "files": files.iter().map(|(f, _)| f.clone()).collect::<Vec<_>>(),
         "poses": POSES.split(',').collect::<Vec<_>>(),
         "next": [
-            format!("cd {}", dir.display()),
+            format!("cd {}", path_text(&dir)),
             "sh tools/gen-assets.sh".to_string(),
             "we build web --json".to_string(),
-            "we run --device mac-chrome --port 4410 --json".to_string(),
-            "we snapshot --device mac-chrome --port 4410 --ref shots/ref --update-ref --json".to_string(),
+            format!("we run --device {} --port 4410 --json", crate::run::default_browser()),
+            format!("we snapshot --device {} --port 4410 --ref shots/ref --update-ref --json", crate::run::default_browser()),
         ],
         "warnings": warnings,
     }))
@@ -322,7 +323,7 @@ impl Project {
         let dirs = [self.target_dir.clone(), Some(self.dir.join("target")), Some(root.join("target"))];
         dirs.iter()
             .flatten()
-            .flat_map(|t| ["debug", "release"].map(|p| t.join(p).join(&self.name)))
+            .flat_map(|t| ["debug", "release"].map(|p| t.join(p).join(format!("{}{}", self.name, std::env::consts::EXE_SUFFIX))))
             .filter(|p| p.is_file())
             .max_by_key(|p| std::fs::metadata(p).and_then(|m| m.modified()).ok())
     }

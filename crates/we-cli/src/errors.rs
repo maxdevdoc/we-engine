@@ -154,7 +154,7 @@ pub const REGISTRY: &[(&str, &str, &str)] = &[
     (
         "WE-0300",
         "unknown device name",
-        "Use one of `we devices` names: mac-chrome, mac-safari, iphone (or iphone:<name|udid>).",
+        "Use one of `we devices` names: mac-chrome, mac-safari, win-chrome (on Windows), iphone (or iphone:<name|udid>).",
     ),
     (
         "WE-0301",
