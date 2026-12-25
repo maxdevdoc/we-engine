@@ -14,9 +14,14 @@ pub use crate::{Ocean, OceanWaves, Sky};
 // --- we: weather (rain, snow, fog) and fire (decision 0032) ------------------------------------------------
 pub use crate::{Fire, Weather};
 // --- we: physics (materials, rigid + deformable bodies, cloth) ---------------------------------------------
-pub use crate::{Body, Gravity, Kick, PhysMaterial, Pin, Shape, Velocity, Wind};
+pub use crate::{Body, Gravity, Impact, Kick, PhysMaterial, Pin, Shape, SolidMesh, Velocity, Wind};
+// --- we: trigger zones and rays ----------------------------------------------------------------------------
+pub use crate::{RayHit, Rays, Zone, ZoneEvent};
 // --- we: mirrors, chrome, glass, cached lighting (we-probes) -----------------------------------------------
 pub use crate::{Chrome, Glass, Mirror, ProbeLit, ProbeVolume};
+// --- we: interface, sound files, saves (decision 0036) ------------------------------------------------------
+pub use crate::{Anchor, Mixer, Panel, Saves, SoundFile, Ui};
+pub use serde::{Deserialize, Serialize};
 // --- we: sound (cargo feature `audio`) -------------------------------------------------------------------
 #[cfg(feature = "audio")]
 pub use crate::{SoundKind, Sounds};

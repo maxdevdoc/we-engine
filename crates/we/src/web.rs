@@ -234,9 +234,11 @@ if ('serviceWorker' in navigator && !env.run && isSecureContext && Q.get('sw') !
 (() => { const AC = window.AudioContext || window.webkitAudioContext; if (!AC) return; const all = [];
   const W = function (...a) { const c = new AC(...a); all.push(c); return c; }; W.prototype = AC.prototype;
   window.AudioContext = W; if (window.webkitAudioContext) window.webkitAudioContext = W;
-  const resume = () => all.forEach(c => { if (c.state !== 'running') c.resume().catch(() => {}); });
+  window.__weAudio = all; // page.js holds contexts (pause, hidden tab): those are not resumed by a tap
+  const resume = () => all.forEach(c => { if (c.state !== 'running' && !c.__weHold) c.resume().catch(() => {}); });
   for (const ev of ['pointerdown', 'keydown', 'touchend']) addEventListener(ev, resume, { capture: true }); })();
 const inp = { mx: 0, my: 0, lx: 0, ly: 0, flash: 0, jump: 0, attack: 0, block: false, touch: false, jumpUi: false, actionUi: false, installed: false };
+window.__weInput = inp; // page.js: is the touch interface on, which round buttons are taken
 export function install_input() {
   if (inp.installed) return; inp.installed = true;
   const canvas = document.getElementById('we') || document.querySelector('canvas');
@@ -296,7 +298,7 @@ export function hud(text) { hudSet(text); }
 export function stage_json(name, json) { let x = {}; try { x = JSON.parse(json); } catch (e) { x = { raw: String(json) }; }
   if (name === 'main') x.wasm = wasmTiming(); // wasm downloaded + compiled + instantiated: Rust code runs
   if (name === 'wasm-start' && window.__weShell) window.__weShell.started = true; // Rust runs: the shell's stall watchdog stands down
-  if (name === 'scene-ready') { x.pipeline_trace = pipeTrace(); x.raf = rafN; veilOff(); }
+  if (name === 'scene-ready') { x.pipeline_trace = pipeTrace(); x.raf = rafN; veilOff(); const h = document.getElementById('hud'); if (h && /^loading/.test(h.textContent)) h.textContent = ''; }
   if (name === 'assets-loaded') { const r = performance.getEntriesByType('resource').filter(e => e.name.includes('/assets/'));
     x.transfer_bytes = r.reduce((s, e) => s + (e.transferSize || 0), 0); x.files = r.length; }
   stage(name, x); }

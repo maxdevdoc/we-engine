@@ -1,0 +1,4 @@
+/dist
+/.we
+/web/assets/
+/*.build.json

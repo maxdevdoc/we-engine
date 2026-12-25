@@ -1,18 +1,18 @@
 //! ECS side: create bodies from components, run fixed steps, write transforms and deformed meshes back.
 
 use crate::error::PhysError;
-use crate::world::{Physics, PhysicsStats, SoftSlot, WorldContacts};
+use crate::world::{Physics, PhysicsStats, SoftSlot, WorldContacts, collider_entity, collider_tag};
 use crate::xpbd::{SoftBody, SoftKind, smooth_normals};
-use crate::{Body, Deform, Gravity, Kick, Motion, PhysMaterial, PhysicsClock, PhysicsFocus, PhysicsGovernorRes, Pin, Shape, Velocity, Wind};
+use crate::{Body, ColliderMesh, Deform, Gravity, Impact, Kick, Motion, PhysMaterial, PhysicsClock, PhysicsFocus, PhysicsGovernorRes, Pin, Shape, SolidMesh, Velocity, Wind};
 use bevy::camera::visibility::NoFrustumCulling;
 use bevy::mesh::{Indices, VertexAttributeValues};
 use bevy::platform::time::Instant;
 use bevy::prelude::*;
 use rapier3d::dynamics::{RigidBodyBuilder, RigidBodyHandle, RigidBodyType};
 use rapier3d::dynamics::CoefficientCombineRule;
-use rapier3d::geometry::ColliderBuilder;
+use rapier3d::geometry::{ColliderBuilder, ColliderHandle};
 use rapier3d::math::Pose;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 /// Rapier body of an entity (+ the pose before the last step, for interpolation).
 #[derive(Component, Clone, Copy, Debug)]
@@ -65,8 +65,18 @@ fn mesh_area(p: &[Vec3], idx: &[u32]) -> f32 {
     idx.chunks_exact(3).map(|t| 0.5 * (p[t[1] as usize] - p[t[0] as usize]).cross(p[t[2] as usize] - p[t[0] as usize]).length()).sum()
 }
 
+/// Every vertex lies behind every face?
+fn is_convex(p: &[Vec3], idx: &[u32], tol: f32) -> bool {
+    idx.chunks_exact(3).all(|t| {
+        let (a, b, c) = (p[t[0] as usize], p[t[1] as usize], p[t[2] as usize]);
+        let n = (b - a).cross(c - a).normalize_or_zero();
+        p.iter().all(|v| n.dot(*v - a) <= tol)
+    })
+}
+
 /// Collider for a mesh in local space (scale applied): cuboid if every vertex sits on the AABB corners,
-/// ball if all are equidistant from the center, trimesh for big (> 512 vertices) fixed meshes, convex hull otherwise.
+/// ball if all are equidistant from the center, trimesh for fixed meshes that are concave or big (> 512 vertices),
+/// convex hull otherwise.
 pub(crate) fn collider_from_mesh(pts: &[Vec3], idx: &[u32], fixed: bool) -> Option<ColliderBuilder> {
     if pts.is_empty() {
         return None;
@@ -94,7 +104,8 @@ pub(crate) fn collider_from_mesh(pts: &[Vec3], idx: &[u32], fixed: bool) -> Opti
     if cubic && rmax > 0.0 && (rmax - rmin) / rmax < 0.03 {
         return Some(ColliderBuilder::ball(rmax).translation(c));
     }
-    if fixed && pts.len() > 512 && idx.len() >= 3 {
+    // a fixed mesh keeps its doorways and inner corners: a hull would close them
+    if fixed && idx.len() >= 3 && (pts.len() > 512 || !is_convex(pts, idx, tol)) {
         let tris: Vec<[u32; 3]> = idx.chunks_exact(3).map(|t| [t[0], t[1], t[2]]).collect();
         if let Ok(b) = ColliderBuilder::trimesh(pts.to_vec(), tris) {
             return Some(b);
@@ -113,7 +124,7 @@ fn collider_from_shape(s: &Shape, scale: Vec3) -> ColliderBuilder {
     }
 }
 
-type NewBody<'a> = (Entity, &'a Body, Option<&'a PhysMaterial>, Option<&'a Shape>, Option<&'a Mesh3d>, &'a Transform, Option<&'a Name>);
+type NewBody<'a> = (Entity, &'a Body, Option<&'a PhysMaterial>, Option<&'a Shape>, Option<&'a Mesh3d>, &'a Transform, Option<&'a Name>, Option<&'a SolidMesh>, Has<ChildOf>);
 
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn init_bodies(
@@ -123,9 +134,13 @@ pub(crate) fn init_bodies(
     mut meshes: ResMut<Assets<Mesh>>,
     q: Query<NewBody, (Without<RigidLink>, Without<SoftLink>, Without<BodyFailed>)>,
     time: Res<Time>,
+    solids: Res<Assets<ColliderMesh>>,
+    global: TransformHelper,
     mut waiting: Local<HashMap<Entity, f32>>,
 ) {
-    for (e, body, mat, shape, mesh3d, t, name) in &q {
+    for (e, body, mat, shape, mesh3d, t, name, solid, child) in &q {
+        // a fixed or kinematic part of a bigger object (a door on its hinge) stands where its parents put it
+        let t = &if child && body.motion != Motion::Dynamic { global.compute_global_transform(e).map_or(*t, |g| g.compute_transform()) } else { *t };
         let mat = mat.copied().unwrap_or_default();
         if let Err(err) = mat.validate() {
             stats.push(err);
@@ -134,7 +149,8 @@ pub(crate) fn init_bodies(
         }
         let soft = body.is_deformable(&mat);
         let mesh = mesh3d.and_then(|m| meshes.get(&m.0)).cloned();
-        if mesh3d.is_some() && mesh.is_none() {
+        let solid_data = solid.map(|s| solids.get(&s.0));
+        if (solid.is_none() && mesh3d.is_some() && mesh.is_none()) || matches!(solid_data, Some(None)) {
             // asset still loading
             let w = waiting.entry(e).or_insert(0.0);
             *w += time.delta_secs();
@@ -232,7 +248,12 @@ pub(crate) fn init_bodies(
             continue;
         }
         // rigid
+        let solid_mesh = solid_data.flatten().and_then(|d| {
+            let pts: Vec<Vec3> = d.0.points.iter().map(|p| Vec3::from(*p) * t.scale).collect();
+            ColliderBuilder::trimesh(pts, d.0.triangles.clone()).ok()
+        });
         let builder = match (shape, mesh.as_ref()) {
+            _ if solid.is_some() => solid_mesh,
             (Some(s), _) => Some(collider_from_shape(s, t.scale)),
             (None, Some(m)) => positions(m).and_then(|p| {
                 let p: Vec<Vec3> = p.iter().map(|v| *v * t.scale).collect();
@@ -249,7 +270,8 @@ pub(crate) fn init_bodies(
             .density(mat.density)
             .friction(mat.friction)
             .restitution(mat.restitution)
-            .restitution_combine_rule(CoefficientCombineRule::Max);
+            .restitution_combine_rule(CoefficientCombineRule::Max)
+            .user_data(collider_tag(e, false));
         if let Some(m) = body.mass {
             col = col.mass(m);
         }
@@ -269,6 +291,7 @@ pub(crate) fn init_bodies(
         .build();
         let (h, _) = phys.rapier.insert(rb, col.build());
         phys.rigid_of.insert(e, h);
+        phys.queries_stale = true;
         commands.entity(e).insert((RigidLink { handle: h }, Velocity { linear: body.velocity, angular: body.spin }));
     }
 }
@@ -284,19 +307,35 @@ pub(crate) fn sync_ground(mut phys: ResMut<Physics>, ground: Option<Res<crate::G
     }
     let h = phys.rapier.insert_collider(g.collider(), None);
     phys.ground = Some((g.clone(), h));
+    phys.queries_stale = true;
 }
 
-/// Kinematic bodies follow their Transform; fixed ones are teleported when it changes.
-pub(crate) fn sync_kinematic(mut phys: ResMut<Physics>, q: Query<(&RigidLink, &Body, &Transform), Changed<Transform>>) {
-    for (l, b, t) in &q {
+/// Kinematic bodies follow their Transform; fixed ones are teleported when it changes. Parts of a bigger object
+/// follow their parents too.
+#[allow(clippy::type_complexity)]
+pub(crate) fn sync_kinematic(
+    mut phys: ResMut<Physics>,
+    q: Query<(Entity, &RigidLink, &Body, &Transform, Has<ChildOf>), Or<(Changed<Transform>, Changed<GlobalTransform>)>>,
+    global: TransformHelper,
+) {
+    for (e, l, b, t, child) in &q {
+        if b.motion == Motion::Dynamic {
+            continue;
+        }
+        let t = if child { global.compute_global_transform(e).map_or(*t, |g| g.compute_transform()) } else { *t };
+        let Some(rb) = phys.rapier.bodies.get(l.handle) else { continue };
+        let p = if b.motion == Motion::Kinematic { rb.next_position() } else { rb.position() };
+        if p.translation.distance_squared(t.translation) < 1e-12 && p.rotation.angle_between(t.rotation) < 1e-5 {
+            continue;
+        }
+        phys.queries_stale = true;
         match b.motion {
             Motion::Kinematic => phys.move_kinematic(l.handle, t.translation, t.rotation),
-            Motion::Fixed => {
+            _ => {
                 if let Some(rb) = phys.rapier.bodies.get_mut(l.handle) {
                     rb.set_position(Pose::from_parts(t.translation, t.rotation), true);
                 }
             }
-            Motion::Dynamic => {}
         }
     }
 }
@@ -328,9 +367,56 @@ pub(crate) fn apply_kicks(mut commands: Commands, mut phys: ResMut<Physics>, q: 
     }
 }
 
+/// Without a simulation step nothing tells ray and shape casts about new or moved solids: do that alone, and only
+/// when there are any (the full step costs 1-2 ms a frame on an iPhone 11 with 460 footprints).
+fn refresh_queries(phys: &mut Physics) {
+    if phys.queries_stale {
+        phys.queries_stale = false;
+        phys.rapier.detect_collisions(&(), &());
+    }
+}
+
 /// Pose of every dynamic body before the current step (render interpolation).
 #[derive(Default)]
 pub(crate) struct PrevPoses(HashMap<RigidBodyHandle, Pose>);
+
+/// Contacts of the last step, to tell a new one from a lasting one, and the velocities before the step.
+#[derive(Default)]
+pub(crate) struct Touching {
+    pairs: HashSet<(ColliderHandle, ColliderHandle)>,
+    next: HashSet<(ColliderHandle, ColliderHandle)>,
+    speeds: HashMap<RigidBodyHandle, Vec3>,
+}
+
+/// Slower contacts are a body settling, not an impact, m/s.
+const IMPACT_MIN: f32 = 0.3;
+
+impl Touching {
+    fn send_new(&mut self, w: &rapier3d::pipeline::PhysicsWorld, out: &mut MessageWriter<Impact>) {
+        self.next.clear();
+        for pair in w.narrow_phase.contact_pairs().filter(|p| p.has_any_active_contact()) {
+            let key = (pair.collider1, pair.collider2);
+            self.next.insert(key);
+            if self.pairs.contains(&key) {
+                continue;
+            }
+            let (Some(c1), Some(c2)) = (w.colliders.get(key.0), w.colliders.get(key.1)) else { continue };
+            let body = |c: &rapier3d::geometry::Collider| c.parent().and_then(|h| w.bodies.get(h).map(|b| (h, b)));
+            let dynamic = |c| body(c).is_some_and(|(_, b)| b.is_dynamic());
+            let velocity = |c| body(c).map_or(Vec3::ZERO, |(h, b)| self.speeds.get(&h).copied().unwrap_or(b.linvel()));
+            let Some((m, point)) = pair.manifolds().iter().find_map(|m| m.points.first().map(|p| (m, c1.position() * m.subshape_pos1().map_or(p.local_p1, |s| *s * p.local_p1)))) else { continue };
+            let speed = (velocity(c1) - velocity(c2)).dot(m.data.normal).abs();
+            let (a, b) = if dynamic(c1) { (c1, c2) } else { (c2, c1) };
+            if speed >= IMPACT_MIN
+                && dynamic(a)
+                && let Some(e) = collider_entity(a)
+            {
+                out.write(Impact { a: e, b: collider_entity(b), point, speed });
+            }
+        }
+        std::mem::swap(&mut self.pairs, &mut self.next);
+    }
+}
 
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn step(
@@ -344,10 +430,13 @@ pub(crate) fn step(
     mut gov: ResMut<PhysicsGovernorRes>,
     soft_q: Query<&Transform, With<SoftLink>>,
     mut prev: Local<PrevPoses>,
+    mut touching: Local<Touching>,
+    mut impacts: MessageWriter<Impact>,
 ) {
     let knobs = gov.0.knobs();
     let dt = 1.0 / knobs.step_hz;
     if !clock.running {
+        // no query refresh here: before the first step it would reorder contacts, and falling stacks settle differently
         return;
     }
     let t0 = Instant::now();
@@ -382,6 +471,7 @@ pub(crate) fn step(
                 rb.set_position(next, false);
             }
         }
+        refresh_queries(&mut phys);
         clock.sim_time += dt as f64 * n_steps as f64;
         clock.steps += n_steps as u64;
         n_steps = 0;
@@ -402,12 +492,14 @@ pub(crate) fn step(
             }
         }
         prev.0.clear();
+        touching.speeds.clear();
         let f = focus.0;
         for (h, rb) in phys.rapier.bodies.iter_mut() {
             if rb.body_type() != RigidBodyType::Dynamic {
                 continue;
             }
             prev.0.insert(h, *rb.position());
+            touching.speeds.insert(h, rb.linvel());
             if let Some(f) = f
                 && !rb.is_sleeping()
                 && rb.translation().distance(f) > knobs.freeze_distance
@@ -420,6 +512,8 @@ pub(crate) fn step(
         phys.rapier.integration_parameters.dt = dt;
         phys.rapier.integration_parameters.num_solver_iterations = knobs.solver_iterations.max(1) as usize;
         phys.rapier.step();
+        phys.queries_stale = false;
+        touching.send_new(&phys.rapier, &mut impacts);
         let tb = Instant::now();
         rigid_ms += (tb - ta).as_secs_f32() * 1000.0;
         // deformables: wake on nearby moving rigid bodies, nearest first up to max_deformables
@@ -647,6 +741,7 @@ pub(crate) fn despawned(mut phys: ResMut<Physics>, mut removed: RemovedComponent
     for e in removed.read() {
         if let Some(h) = phys.rigid_of.remove(&e) {
             phys.rapier.remove_body(h);
+            phys.queries_stale = true;
         }
         for s in phys.soft.iter_mut() {
             if s.as_ref().is_some_and(|s| s.entity == e) {

@@ -7,6 +7,7 @@
 #![allow(clippy::chunks_exact_to_as_chunks)]
 
 pub mod character;
+pub mod collider;
 pub mod cut;
 pub mod dag;
 pub mod foliage;
@@ -21,6 +22,9 @@ pub mod mesh;
 /// Terrain height grid and its `.wehf` file (shared with the runtime, decision 0026).
 #[path = "../../we-clusters-bevy/src/heightgrid.rs"]
 pub mod heightgrid;
+/// Collision mesh file `.wecol` (shared with the runtime, decision 0035).
+#[path = "../../we-physics/src/wecol.rs"]
+pub mod wecol;
 
 pub use cut::{View, select_cut};
 pub use dag::{BuildOptions, ClusterDag, build_dag, build_dag_foliage};

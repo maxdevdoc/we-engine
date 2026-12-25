@@ -1,10 +1,12 @@
 //! First-person walker: desktop WASD + mouse look (pointer lock on click), Shift run, F flashlight;
 //! touch: left-half virtual stick, right-half drag look, on-screen flashlight button (drawn by the page bridge).
-//! Stays on the [`Heightfield`], inside the [`WalkArea`], and outside every [`Collider`].
+//! Stays on the [`Heightfield`] and on solid bodies (floors, stairs, bridges: footing.rs), inside the [`WalkArea`],
+//! and outside every [`Collider`].
 
 use crate::config::RunConfig;
+use crate::footing::{Footing, Frame, Solids, Wish};
 use crate::web;
-use crate::world::{Collider, Heightfield, WalkArea};
+use crate::world::Collider;
 use bevy::input::mouse::AccumulatedMouseMotion;
 use bevy::light::VolumetricLight;
 use bevy::prelude::*;
@@ -15,7 +17,7 @@ use we_quality::plugin::{GovernedCamera, ScaledCamera};
 /// The player. Spawn one: `commands.spawn(Walker::at(0.0, 0.0))`. The facade adds the camera
 /// ([`WalkerCamera`]) and, if `flashlight`, a [`Flashlight`] as children.
 #[derive(Component, Clone, Debug)]
-#[require(Transform, Visibility)]
+#[require(Transform, Visibility, Footing)]
 pub struct Walker {
     /// Walk speed, m/s (Shift = `run_speed`).
     pub speed: f32,
@@ -33,11 +35,15 @@ pub struct Walker {
     pub flashlight: bool,
     /// Vertical field of view, degrees.
     pub fov_deg: f32,
+    /// Highest step taken without a jump, m (stairs, kerbs).
+    pub step_height: f32,
+    /// Jump apex, m; 0 (default) = no jump. With [`crate::ThirdPerson`] its own `jump_height` counts.
+    pub jump_height: f32,
 }
 
 impl Default for Walker {
     fn default() -> Self {
-        Walker { speed: 2.2, run_speed: 5.0, eye_height: 1.65, radius: 0.35, yaw: 0.0, pitch: 0.0, look_sensitivity: 0.0022, flashlight: true, fov_deg: 65.0 }
+        Walker { speed: 2.2, run_speed: 5.0, eye_height: 1.65, radius: 0.35, yaw: 0.0, pitch: 0.0, look_sensitivity: 0.0022, flashlight: true, fov_deg: 65.0, step_height: 0.35, jump_height: 0.0 }
     }
 }
 
@@ -177,6 +183,9 @@ pub(crate) fn spawn_walker_parts(
         } else {
             commands.entity(cam).insert(ScaledCamera);
         }
+        if w.jump_height > 0.0 {
+            web::set_jump_ui(true);
+        }
         if w.flashlight {
             let f = Flashlight::default();
             commands.spawn((
@@ -198,9 +207,16 @@ pub(crate) fn read_input(
     mut input: ResMut<WalkInput>,
     mut cursor: Query<&mut CursorOptions, With<PrimaryWindow>>,
     cfg: Res<RunConfig>,
+    ui: Res<crate::Ui>,
 ) {
     if cfg.deterministic() {
         *input = WalkInput::default();
+        return;
+    }
+    if ui.any_open() {
+        // a menu is open: the presses and drags meanwhile are not the player's
+        let t = web::read_input();
+        *input = WalkInput { touch: t[5] > 0.0, ..default() };
         return;
     }
     let k = |c: KeyCode| keys.pressed(c) as i32 as f32;
@@ -239,52 +255,53 @@ pub(crate) fn read_input(
     };
 }
 
-/// Moves walkers from [`WalkInput`]: look, walk on the heightfield, collide, stay in the walk area.
-#[allow(clippy::too_many_arguments)]
+/// Fall acceleration of the player and the movers, m/s² (snappier than 9.81, as games do).
+pub(crate) const FALL: f32 = 18.0;
+/// Frames after scene-ready before anyone walks: the solids spawned last are in the physics world by then.
+const SETTLE: u32 = 3;
+
+/// Counts the frames since scene-ready; `true` once bodies may move.
+pub(crate) fn world_is_solid(ready: bool, frames: &mut u32) -> bool {
+    *frames = if ready { (*frames + 1).min(SETTLE) } else { 0 };
+    *frames >= SETTLE
+}
+
+/// Moves walkers from [`WalkInput`]: look, walk, climb steps, jump, fall (footing.rs).
+#[allow(clippy::type_complexity)]
 pub(crate) fn walk(
     time: Res<Time>,
     input: Res<WalkInput>,
-    ground: Option<Res<Heightfield>>,
-    area: Res<WalkArea>,
-    colliders: Query<(&Collider, &GlobalTransform), Without<Walker>>,
-    mut walkers: Query<(&mut Walker, &mut Transform, &Children)>,
+    solids: Solids,
+    ready: Res<crate::report::SceneReady>,
+    mut walkers: Query<(&mut Walker, &mut Transform, &mut Footing, &Children, Option<&crate::ThirdPerson>)>,
     mut cams: Query<&mut Transform, (With<WalkerCamera>, Without<Walker>)>,
     tour: Res<crate::snapshot::TourState>,
+    mut frames: Local<u32>,
 ) {
     let dt = time.delta_secs().min(0.1);
-    for (mut w, mut t, children) in &mut walkers {
-        if !tour.active {
+    let go = world_is_solid(ready.0, &mut frames);
+    for (mut w, mut t, mut foot, children, third) in &mut walkers {
+        if tour.active {
+            foot.replace();
+        } else {
             w.yaw -= input.look.x * w.look_sensitivity;
             w.pitch = (w.pitch - input.look.y * w.look_sensitivity).clamp(-1.45, 1.45);
-            let speed = if input.run { w.run_speed } else { w.speed };
-            let fwd = Vec2::new(-w.yaw.sin(), -w.yaw.cos());
-            let right = Vec2::new(-fwd.y, fwd.x);
-            let step = (right * input.movement.x + fwd * input.movement.y) * speed * dt;
-            let old = t.translation.xz();
-            let mut p = old + step;
-            p = resolve(p, w.radius, &colliders);
-            if let Some(g) = &ground {
-                let (lo, hi) = g.bounds();
-                p = p.clamp(lo + Vec2::splat(area.margin), hi - Vec2::splat(area.margin));
-                if let Some(min) = area.min_ground
-                    && g.height(p.x, p.y) < min
-                {
-                    // slide along the shore: try each axis alone, else stay
-                    let a = Vec2::new(p.x, old.y);
-                    let b = Vec2::new(old.x, p.y);
-                    p = if g.height(a.x, a.y) >= min { a } else if g.height(b.x, b.y) >= min { b } else { old };
-                }
-            }
-            t.translation.x = p.x;
-            t.translation.z = p.y;
-            if let Some(g) = &ground {
+            if go && dt > 0.0 {
+                let speed = if input.run { w.run_speed } else { w.speed };
+                let fwd = Vec2::new(-w.yaw.sin(), -w.yaw.cos());
+                let right = Vec2::new(-fwd.y, fwd.x);
+                let (jump_height, gravity) = third.map_or((w.jump_height, FALL), |t| (t.jump_height, t.gravity));
+                let wish = Wish { delta: (right * input.movement.x + fwd * input.movement.y) * speed * dt, jump: input.jump.then_some(jump_height), gravity, dt };
+                let frame = Frame { radius: w.radius, height: w.eye_height + 0.1, step: w.step_height };
+                t.translation = solids.advance(t.translation, &frame, &mut foot, wish);
+            } else if !go && t.translation.y == 0.0 && let Some(g) = &solids.ground {
                 t.translation.y = g.height(t.translation.x, t.translation.z);
             }
         }
         t.rotation = Quat::from_rotation_y(w.yaw);
         for c in children.iter() {
             if let Ok(mut ct) = cams.get_mut(c) {
-                ct.translation.y = w.eye_height;
+                ct.translation.y = w.eye_height + foot.eye_offset;
                 ct.rotation = Quat::from_rotation_x(w.pitch);
             }
         }

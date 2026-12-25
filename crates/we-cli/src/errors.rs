@@ -410,6 +410,21 @@ pub const REGISTRY: &[(&str, &str, &str)] = &[
         "BoneSocket bone not found (warning; not attached)",
         "Use one of `known` (the node names of the character's .glb: for the Quaternius rig `hand_r`, `hand_l`, `lowerarm_l`, `Head`, `spine_03`, ...). `BoneSocket::new(bone).offset(Transform)` places the entity in that bone's frame; the entity must be a child of the `Character` entity or name it with `.on(character)`.",
     ),
+    (
+        "WE-0714",
+        "SoundFile does not play (warning)",
+        "The file must be in web/assets/ (paths are relative to it, case matters) and in a format the browser decodes: mp3, m4a (aac) and wav play everywhere; ogg and opus do not play in every Safari. Convert: `ffmpeg -i in.ogg -b:a 128k out.mp3`. The game goes on without that sound.",
+    ),
+    (
+        "WE-0715",
+        "Saved game does not read (warning)",
+        "The type changed since the save was written, or the data is damaged. Give new fields `#[serde(default)]` and do not rename or retype old ones (`#[serde(alias = \"old_name\")]`); for a new layout use a new slot name. `Saves::read` returned None and left the slot as it is; the next `write` replaces it.",
+    ),
+    (
+        "WE-0716",
+        "Saved game not written",
+        "`detail` says why: QuotaExceededError = the site's storage is full (about 5 MB for all saves: save state, not meshes or images), SecurityError = the player switched site data off or uses a private window; slot names are letters, digits, - and _. The previous save is still there. Tell the player.",
+    ),
     // --- physics (we-physics via the facade) ---
     (
         "WE-0900",

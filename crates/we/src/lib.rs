@@ -24,22 +24,30 @@
 //! The curated API is [`prelude`] (≤ 150 names, counted in a test); anything else in Bevy is at [`bevy`].
 
 pub use bevy;
+/// For save types: `#[derive(Serialize, Deserialize)] #[serde(crate = "we::serde")]` ([`Saves`]).
+pub use serde;
 
 mod character;
 mod config;
 mod cpu;
 mod error;
+mod footing;
 mod mover;
 mod ocean;
 #[cfg(feature = "physics")]
 mod physics;
+mod page;
 mod pipelined;
 pub mod prelude;
 mod report;
+mod saves;
+mod sense;
 mod snapshot;
 #[cfg(feature = "audio")]
 mod sound;
+mod soundfile;
 mod third_person;
+mod ui;
 mod walker;
 mod water;
 mod weather;
@@ -50,18 +58,23 @@ pub use character::{ActionPhase, BoneSocket, Character, CharacterEvent, Prop, sw
 pub use mover::Mover;
 pub use config::{Profile, RunConfig};
 pub use error::WeError;
+pub use footing::Footing;
 pub use cpu::CpuFrame;
 pub use report::{SceneReady, SceneReport};
+pub use saves::{SaveSlot, Saves};
+pub use sense::{RayHit, Rays, Zone, ZoneEvent};
 pub use snapshot::{Pose, PoseCatalog, TourState};
 #[cfg(feature = "audio")]
 pub use sound::{SoundKind, Sounds, Synth};
+pub use soundfile::{Mixer, SoundFile};
 pub use third_person::ThirdPerson;
+pub use ui::{Anchor, Panel, Ui};
 pub use walker::{Flashlight, WalkInput, Walker, WalkerCamera};
 pub use water::Water;
 pub use ocean::{Ocean, OceanWaves, Sky};
 pub use weather::{Fire, Weather, WeatherKind};
 pub use world::{Atmosphere, Collider, Heightfield, Rng, Terrain, WalkArea, moonlight};
-pub use we_physics::{Body, Gravity, Kick, PhysMaterial, PhysError, Pin, Shape, Velocity, Wind};
+pub use we_physics::{Body, Gravity, Impact, Kick, PhysMaterial, PhysError, Pin, Shape, SolidMesh, Velocity, Wind};
 /// Reflective surfaces and the memoized lighting cache (`we-probes`): one component each on a `Mesh3d` entity.
 pub use we_probes::{Chrome, Glass, Mirror, ProbeLit, ProbeVolume};
 
@@ -297,6 +310,7 @@ impl Plugin for WeRuntimePlugin {
             .init_resource::<WalkArea>()
             .init_resource::<Atmosphere>()
             .init_resource::<PoseCatalog>()
+            .add_message::<ZoneEvent>()
             .init_resource::<SceneReport>()
             .init_resource::<SceneReady>()
             .init_resource::<report::Probe>()
@@ -325,12 +339,20 @@ impl Plugin for WeRuntimePlugin {
                     .chain()
                     .after(WeSet::Player),
             );
+        #[cfg(feature = "physics")]
+        app.add_systems(Update, sense::zones.after(WeSet::Player).after(we_physics::PhysicsSet::Writeback));
+        #[cfg(not(feature = "physics"))]
+        app.add_systems(Update, sense::zones.after(WeSet::Player));
         // physics between the walker and the snapshot/report: walker capsule current, bodies written back
         #[cfg(feature = "physics")]
         app.configure_sets(Update, we_physics::PhysicsSet::Sync.after(WeSet::Player))
             .configure_sets(Update, we_physics::PhysicsSet::Writeback.before(snapshot::drive_snapshot))
             .add_systems(Update, physics::bridge.in_set(we_physics::PhysicsSet::Sync).before(we_physics::PhysicsSystems::First))
             .add_systems(Update, physics::forward_errors.after(we_physics::PhysicsSet::Writeback).before(report::probe));
+        let cfg = app.world().resource::<RunConfig>().clone();
+        saves::build(app, &cfg);
+        ui::build(app);
+        soundfile::build(app);
         snapshot::build(app);
         character::build(app);
         cpu::build(app);

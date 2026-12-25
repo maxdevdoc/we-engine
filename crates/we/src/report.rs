@@ -333,7 +333,7 @@ pub(crate) fn track_ready(
     probes: Option<Res<we_probes::ProbeStats>>,
     (mut gov, cfg, pipes, sstats): (ResMut<QualityGovernor>, Res<RunConfig>, Res<crate::snapshot::PipelineStats>, Res<StreamStats>),
     atlases: Option<Res<we_clusters_bevy::ImpostorAtlases>>,
-    (terrain, ground, extra): (Query<(), With<crate::world::Terrain>>, Option<Res<crate::world::Heightfield>>, Res<ExtraLoads>),
+    (terrain, ground, extra, solids): (Query<(), With<crate::world::Terrain>>, Option<Res<crate::world::Heightfield>>, Res<ExtraLoads>, Query<&crate::SolidMesh>),
     mut frames: Local<u32>,
     mut gate: Local<ReadyGate>,
     mut msaa_seen: Local<(u32, u32)>,
@@ -361,19 +361,18 @@ pub(crate) fn track_ready(
     }
     let mut pending = vec![];
     let mut seen = std::collections::HashSet::new();
-    for m in &meshes {
-        if !seen.insert(m.0.id()) {
-            continue;
-        }
-        match server.get_load_state(&m.0) {
+    // collision meshes first: nobody should walk through a house that has not arrived
+    let handles = solids.iter().map(|s| s.0.clone().untyped()).chain(meshes.iter().filter(|m| seen.insert(m.0.id())).map(|m| m.0.clone().untyped()));
+    for m in handles {
+        match server.get_load_state(&m) {
             Some(LoadState::Failed(e)) => {
                 p.failed = true;
-                let path = m.0.path().map(|x| x.to_string()).unwrap_or_default();
+                let path = m.path().map(|x| x.to_string()).unwrap_or_default();
                 report_fatal(&WeError::AssetLoad { path, detail: e.to_string() });
                 return;
             }
             Some(LoadState::Loaded) => {}
-            _ => pending.push(m.0.path().map(|x| x.to_string()).unwrap_or_default()),
+            _ => pending.push(m.path().map(|x| x.to_string()).unwrap_or_default()),
         }
     }
     pending.extend(extra.0.iter().cloned());

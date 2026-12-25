@@ -116,15 +116,38 @@ pub struct Physics {
     pub(crate) alpha: f32,
     /// Dynamic body poses before the last step (render interpolation).
     pub(crate) prev_pose: HashMap<RigidBodyHandle, Pose>,
+    /// Solid bodies were added, moved or removed since the queries (ray and shape casts) last saw the world.
+    pub(crate) queries_stale: bool,
+}
+
+/// Collider `user_data`: the entity it belongs to (bits + 1, so 0 = none, e.g. the terrain) ...
+const ENTITY_MASK: u128 = u64::MAX as u128;
+/// ... and whether it is a walking body (the player's capsule), which other walkers handle themselves.
+const WALKER_BIT: u128 = 1 << 64;
+
+/// Entity a collider belongs to (`None`: the terrain).
+pub fn collider_entity(c: &rapier3d::geometry::Collider) -> Option<Entity> {
+    ((c.user_data & ENTITY_MASK) as u64).checked_sub(1).and_then(Entity::try_from_bits)
+}
+
+pub fn collider_is_walker(c: &rapier3d::geometry::Collider) -> bool {
+    c.user_data & WALKER_BIT != 0
+}
+
+/// Value for [`rapier3d::geometry::ColliderBuilder::user_data`].
+pub fn collider_tag(e: Entity, walker: bool) -> u128 {
+    (e.to_bits() as u128 + 1) | if walker { WALKER_BIT } else { 0 }
 }
 
 impl Physics {
     /// Fixed collider (no body) — bridges like the facade's `Collider` footprints use this.
     pub fn add_static(&mut self, collider: rapier3d::geometry::Collider) -> ColliderHandle {
+        self.queries_stale = true;
         self.rapier.insert_collider(collider, None)
     }
 
     pub fn remove_static(&mut self, h: ColliderHandle) {
+        self.queries_stale = true;
         self.rapier.remove_collider(h);
     }
 

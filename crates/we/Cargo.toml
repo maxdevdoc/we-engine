@@ -28,6 +28,7 @@ character = ["bevy/bevy_gltf", "bevy/bevy_animation", "bevy/gltf_animation"]
 [dependencies]
 # Feature set: [workspace.dependencies] in the root Cargo.toml (one set for all crates -> one Bevy build).
 bevy = { workspace = true }
+serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 we-compat = { path = "../we-compat" }
 we-light = { path = "../we-light" }
