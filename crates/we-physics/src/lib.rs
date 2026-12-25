@@ -56,6 +56,8 @@ pub struct Body {
     pub spin: Vec3,
     /// Cloth: which edge stays attached to the entity's transform.
     pub pin: Pin,
+    /// Multiplier of [`Gravity`] for this body: 1 = physical, 1.5-2.5 = the snappy fall many games use, 0 = floats.
+    pub gravity_scale: f32,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -95,7 +97,7 @@ pub enum Pin {
 
 impl Body {
     fn new(motion: Motion, deform: Deform) -> Body {
-        Body { motion, deform, mass: None, cells: 3, fast: false, velocity: Vec3::ZERO, spin: Vec3::ZERO, pin: Pin::None }
+        Body { motion, deform, mass: None, cells: 3, fast: false, velocity: Vec3::ZERO, spin: Vec3::ZERO, pin: Pin::None, gravity_scale: 1.0 }
     }
     pub fn dynamic() -> Body {
         Body::new(Motion::Dynamic, Deform::Auto)
@@ -133,6 +135,11 @@ impl Body {
     }
     pub fn spin(mut self, w: Vec3) -> Self {
         self.spin = w;
+        self
+    }
+    /// Falls `scale` times faster than [`Gravity`] says (1 = physical, 0 = floats).
+    pub fn gravity(mut self, scale: f32) -> Self {
+        self.gravity_scale = scale;
         self
     }
     pub fn pinned(mut self, pin: Pin) -> Self {

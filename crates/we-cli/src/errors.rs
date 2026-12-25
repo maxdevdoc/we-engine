@@ -414,7 +414,7 @@ pub const REGISTRY: &[(&str, &str, &str)] = &[
     (
         "WE-0900",
         "PhysMaterial field out of range",
-        "Start from a preset and change one field: `PhysMaterial { stiffness: 0.5, ..PhysMaterial::JELLY }`. Ranges: density > 0 kg/m³, friction >= 0, restitution 0..=1, stiffness 0..=1 (1 = rigid), plasticity 0..=1, damping >= 0.",
+        "Start from a preset and change one field: `PhysMaterial { stiffness: 0.5, ..PhysMaterial::JELLY }`. Ranges: density > 0 kg/m³, friction >= 0, restitution 0..=1, stiffness 0..=1 (1 = rigid), plasticity 0..=1, damping >= 0, drag >= 0.",
     ),
     (
         "WE-0901",

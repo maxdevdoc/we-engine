@@ -97,6 +97,8 @@ pub struct SoftSlot {
     pub spawn: (Quat, Vec3, Vec3),
     /// Waiting for a simulation slot (over `max_deformables`) or frozen by distance.
     pub waiting: bool,
+    /// [`crate::Body::gravity_scale`].
+    pub gravity_scale: f32,
     pub(crate) scratch: Vec<Vec3>,
     pub(crate) normals: Vec<Vec3>,
 }

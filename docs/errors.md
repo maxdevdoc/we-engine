@@ -132,7 +132,7 @@ Source of truth: `crates/we-quality/src/codes.rs` (mirrored in the CLI registry;
 
 | Code | What | Hint |
 |---|---|---|
-| **WE-0900** | PhysMaterial field out of range | Start from a preset and change one field: `PhysMaterial { stiffness: 0.5, ..PhysMaterial::JELLY }`. Ranges: density > 0 kg/m³, friction >= 0, restitution 0..=1, stiffness 0..=1 (1 = rigid), plasticity 0..=1, damping >= 0. |
+| **WE-0900** | PhysMaterial field out of range | Start from a preset and change one field: `PhysMaterial { stiffness: 0.5, ..PhysMaterial::JELLY }`. Ranges: density > 0 kg/m³, friction >= 0, restitution 0..=1, stiffness 0..=1 (1 = rigid), plasticity 0..=1, damping >= 0, drag >= 0. |
 | **WE-0901** | Body without a shape | Body needs a shape: put it on an entity with `Mesh3d` (shape from the mesh) or add `Shape::Box(half)` / `Shape::Ball(r)` / `Shape::Capsule{..}` (ClusterMesh entities have no CPU mesh). |
 | **WE-0902** | Deformable or cloth without a CPU mesh | Deformables and cloth deform a CPU mesh: spawn them with `Mesh3d(meshes.add(...))` (Cuboid, Sphere, Cylinder, Plane3d::default().mesh().subdivisions(16) for cloth). Use `Body::rigid()` for ClusterMesh/Shape-only bodies. |
 | **WE-0903** | Mesh too large for a deformable or cloth | Cloth simulates every vertex: keep it <= 4096 vertices (Plane3d subdivisions <= 63). Deformable volumes embed any mesh but cap at 65536 vertices; use a lower-poly mesh or `Body::rigid()`. |

@@ -21,7 +21,7 @@
 //! Determinism: fixed step, index-ordered Gauss–Seidel, no hash-map iteration, no threads.
 
 use crate::material::PhysMaterial;
-use bevy::math::{Quat, Vec3};
+use bevy::math::{Mat3, Quat, Vec3};
 
 /// Surface hit for one particle.
 #[derive(Clone, Copy, Debug)]
@@ -127,6 +127,8 @@ pub struct SoftBody {
     pub x: Vec<Vec3>,
     pub v: Vec<Vec3>,
     prev: Vec<Vec3>,
+    /// Positions predicted for this substep, before constraints and contacts.
+    pred: Vec<Vec3>,
     /// Positions at the end of the previous step (render interpolation).
     pub x_last: Vec<Vec3>,
     /// Inverse mass per particle (0 = pinned).
@@ -147,6 +149,8 @@ pub struct SoftBody {
     pub yield_strain: f32,
     pub plasticity: f32,
     pub damping: f32,
+    /// Air drag per second on the rigid part of the motion ([`PhysMaterial::drag`]).
+    pub drag: f32,
     pub friction: f32,
     pub restitution: f32,
     pub asleep: bool,
@@ -188,6 +192,7 @@ impl SoftBody {
             x: vec![],
             v: vec![],
             prev: vec![],
+            pred: vec![],
             x_last: vec![],
             w: vec![],
             m: vec![],
@@ -203,6 +208,7 @@ impl SoftBody {
             yield_strain: if mat.plasticity > 0.0 { mat.yield_strain() } else { f32::INFINITY },
             plasticity: mat.plasticity,
             damping: mat.damping,
+            drag: mat.drag,
             friction: mat.friction,
             restitution: mat.restitution,
             asleep: false,
@@ -388,6 +394,7 @@ impl SoftBody {
         self.m = m;
         self.v = vec![Vec3::ZERO; n];
         self.prev = self.x.clone();
+        self.pred = self.x.clone();
         self.x_last = self.x.clone();
         self.rest_local = self.x.clone();
         self.mass = mass;
@@ -482,7 +489,7 @@ impl SoftBody {
         self.x_last.clone_from(&self.x);
         let mut forces = vec![Vec3::ZERO; if self.kind == SoftKind::Cloth && wind != Vec3::ZERO { self.x.len() } else { 0 }];
         let mut hits: Vec<(u32, Hit, f32)> = vec![];
-        let damp = 1.0 / (1.0 + self.damping * h);
+        let (damp, drag) = (1.0 / (1.0 + self.damping * h), 1.0 / (1.0 + self.drag * h));
         let g_h = gravity.length() * h;
         let stiff = self.stiffness.clamp(0.0, 1.0);
         self.support.clear();
@@ -497,8 +504,14 @@ impl SoftBody {
                     continue;
                 }
                 let f = forces.get(i).copied().unwrap_or(Vec3::ZERO);
-                self.v[i] = (self.v[i] + (gravity + f * self.w[i]) * h) * damp;
-                self.x[i] += self.v[i] * h;
+                self.v[i] += (gravity + f * self.w[i]) * h;
+            }
+            self.damp(drag, damp);
+            for i in 0..self.x.len() {
+                if self.w[i] != 0.0 {
+                    self.x[i] += self.v[i] * h;
+                }
+                self.pred[i] = self.x[i];
             }
             // pins follow the owner
             for &(i, local) in &self.pins {
@@ -578,6 +591,7 @@ impl SoftBody {
                 let stale_raw = (hit.depth - approach).max(0.0);
                 let fresh = hit.depth - stale_raw;
                 self.prev[i] += hit.normal * stale_raw * share;
+                self.pred[i] += hit.normal * stale_raw * share;
                 self.x[i] += hit.normal * hit.depth * share;
                 if let (Some(b), true) = (hit.body, hit.inv_mass > 0.0) {
                     let j = (fresh / h + stale_raw / dt) / (w_eff + hit.inv_mass);
@@ -609,7 +623,9 @@ impl SoftBody {
             // velocities
             let inv_h = 1.0 / h;
             for i in 0..self.x.len() {
-                self.v[i] = (self.x[i] - self.prev[i]) * inv_h;
+                // a free particle adds what the constraints changed: (x - prev) / h loses the few micrometres gravity
+                // adds per substep to f32 rounding 100 m from the origin (the body fell 7 % slow)
+                self.v[i] = if self.w[i] > 0.0 { self.v[i] + (self.x[i] - self.pred[i]) * inv_h } else { (self.x[i] - self.prev[i]) * inv_h };
             }
             // restitution
             for (i, hit, vn_pre) in &hits {
@@ -669,12 +685,48 @@ impl SoftBody {
         Ok(stats)
     }
 
+    /// Scales the rigid part of the motion (mean velocity + spin of the free particles) by `drag` and the rest, the
+    /// wobble, by `damp`, so internal damping does not brake a fall (Müller et al. 2007, "Position Based Dynamics", 3.5).
+    fn damp(&mut self, drag: f32, damp: f32) {
+        if drag == damp {
+            self.v.iter_mut().zip(&self.w).filter(|(_, w)| **w > 0.0).for_each(|(v, _)| *v *= damp);
+            return;
+        }
+        let free = |i: &usize| self.w[*i] > 0.0;
+        let (mut m, mut c, mut vc) = (0.0f32, Vec3::ZERO, Vec3::ZERO);
+        for i in (0..self.x.len()).filter(free) {
+            m += self.m[i];
+            c += self.x[i] * self.m[i];
+            vc += self.v[i] * self.m[i];
+        }
+        if m <= 0.0 {
+            return;
+        }
+        c /= m;
+        vc /= m;
+        let (mut ang, mut inertia) = (Vec3::ZERO, Mat3::ZERO);
+        for i in (0..self.x.len()).filter(free) {
+            let r = self.x[i] - c;
+            ang += r.cross(self.v[i] - vc) * self.m[i];
+            inertia += (Mat3::IDENTITY * r.length_squared() - Mat3::from_cols(r * r.x, r * r.y, r * r.z)) * self.m[i];
+        }
+        // a line or a point of particles has no inverse inertia: no spin to keep
+        let size = (inertia.x_axis.x + inertia.y_axis.y + inertia.z_axis.z) / 3.0;
+        let spin = if inertia.determinant() > 1e-4 * size.powi(3) { inertia.inverse() * ang } else { Vec3::ZERO };
+        for i in 0..self.x.len() {
+            if self.w[i] > 0.0 {
+                let rigid = vc + spin.cross(self.x[i] - c);
+                self.v[i] = rigid * drag + (self.v[i] - rigid) * damp;
+            }
+        }
+    }
+
     /// Cheap stand-in while the body waits for a simulation slot: the whole lattice translates with its mean
     /// velocity under gravity and stops on the ground (shape frozen, no constraints, no rigid contacts).
     pub fn fall_rigid(&mut self, dt: f32, gravity: Vec3, ground: impl Fn(f32, f32) -> f32) {
         self.x_last.clone_from(&self.x);
         let mut v = self.v.iter().zip(&self.m).map(|(v, m)| *v * *m).sum::<Vec3>() / self.mass.max(1e-6);
-        v += gravity * dt;
+        v = (v + gravity * dt) / (1.0 + self.drag * dt);
         let mut d = v * dt;
         let mut lift = 0.0f32;
         for p in &self.x {
