@@ -46,7 +46,7 @@ the repository is ~500k tokens of Rust and ~150k tokens of docs.
 | `we-doc-examples` | Goal C9 ("all examples are tests"): the ```rust blocks of llms.txt and docs/agent-guide.md and the `we new` | 68 |
 | `we-light` | `we-light`: night lighting that looks good and fits a phone (week 6). | 4443 |
 | `we-mcp` | we-mcp: MCP server over stdio (newline-delimited JSON-RPC 2.0). Hand-written: initialize, ping, | 358 |
-| `we-physics` | # we-physics — materials and physics for agent-written games | 2586 |
+| `we-physics` | # we-physics — materials and physics for agent-written games | 2663 |
 | `we-probes` | `we-probes`: a memoized lighting cache for WebGPU (no hardware ray tracing) and the reflective surfaces that | 2307 |
 | `we-quality` | `we-quality` — engine layer L3: device profiles, budgets, GPU timing, the quality governor and the | 5761 |
 | `we-snapshot` | `we-snapshot`: frame snapshots and perceptual comparison for the `we` engine. | 746 |
@@ -162,11 +162,11 @@ Open a file from this list at the part you need (`grep -n 'fn name'`, then read 
 
 | file | lines | what |
 |---|---|---|
-| `src/xpbd.rs` | 974 | Deformable bodies: an own XPBD solver (pure, no Bevy ECS) for lattice-embedded volumes and cloth. |
-| `src/systems.rs` | 648 | ECS side: create bodies from components, run fixed steps, write transforms and deformed meshes back. |
-| `src/world.rs` | 401 | The physics world resource: Rapier rigid bodies + our XPBD deformables, ground heightfield, stats. |
-| `src/lib.rs` | 299 | # we-physics — materials and physics for agent-written games |
-| `src/material.rs` | 156 | [`PhysMaterial`]: what a body is made of. One component, seven presets, every field in plain units. |
+| `src/xpbd.rs` | 1026 | Deformable bodies: an own XPBD solver (pure, no Bevy ECS) for lattice-embedded volumes and cloth. |
+| `src/systems.rs` | 657 | ECS side: create bodies from components, run fixed steps, write transforms and deformed meshes back. |
+| `src/world.rs` | 403 | The physics world resource: Rapier rigid bodies + our XPBD deformables, ground heightfield, stats. |
+| `src/lib.rs` | 306 | # we-physics — materials and physics for agent-written games |
+| `src/material.rs` | 163 | [`PhysMaterial`]: what a body is made of. One component, seven presets, every field in plain units. |
 
 ### we-probes (+3 smaller files)
 

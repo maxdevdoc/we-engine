@@ -26,8 +26,12 @@ pub struct PhysMaterial {
     pub stiffness: f32,
     /// 0..=1: how much of a deformation beyond the yield strain stays (dents). 0 = elastic, 1 = clay.
     pub plasticity: f32,
-    /// Velocity damping per second, ≥ 0 (air drag / internal damping; jelly wobble dies out faster with more).
+    /// Internal damping per second, ≥ 0, of deformables: jelly wobble dies out faster with more. It never slows the
+    /// body as a whole (falling, flying, spinning): that is `drag`. Rigid bodies ignore it.
     pub damping: f32,
+    /// Air drag per second, ≥ 0, on the motion of the whole body. Everything falls at `Gravity`; the terminal speed
+    /// is g / drag: 0.05 (default) ≈ 200 m/s, 0.3 (cloth) ≈ 33 m/s, 3 (a feather, a parachute) ≈ 3 m/s.
+    pub drag: f32,
 }
 
 impl Default for PhysMaterial {
@@ -38,19 +42,19 @@ impl Default for PhysMaterial {
 
 impl PhysMaterial {
     /// Wood crate: rigid, medium friction, little bounce.
-    pub const WOOD: PhysMaterial = PhysMaterial { density: 600.0, friction: 0.55, restitution: 0.15, stiffness: 1.0, plasticity: 0.0, damping: 0.05 };
+    pub const WOOD: PhysMaterial = PhysMaterial { density: 600.0, friction: 0.55, restitution: 0.15, stiffness: 1.0, plasticity: 0.0, damping: 0.05, drag: 0.05 };
     /// Sheet metal (a can, a barrel): stiff but dents on hard hits. Deformable — use `Body::rigid()` for solid steel.
-    pub const METAL: PhysMaterial = PhysMaterial { density: 2700.0, friction: 0.35, restitution: 0.2, stiffness: 0.9, plasticity: 0.85, damping: 1.0 };
+    pub const METAL: PhysMaterial = PhysMaterial { density: 2700.0, friction: 0.35, restitution: 0.2, stiffness: 0.9, plasticity: 0.85, damping: 1.0, drag: 0.05 };
     /// Rubber ball: rigid shape, high friction, bouncy.
-    pub const RUBBER: PhysMaterial = PhysMaterial { density: 1100.0, friction: 0.9, restitution: 0.82, stiffness: 1.0, plasticity: 0.0, damping: 0.05 };
+    pub const RUBBER: PhysMaterial = PhysMaterial { density: 1100.0, friction: 0.9, restitution: 0.82, stiffness: 1.0, plasticity: 0.0, damping: 0.05, drag: 0.05 };
     /// Glass: rigid, slippery, heavy-ish (does not shatter yet).
-    pub const GLASS: PhysMaterial = PhysMaterial { density: 2500.0, friction: 0.2, restitution: 0.25, stiffness: 1.0, plasticity: 0.0, damping: 0.02 };
+    pub const GLASS: PhysMaterial = PhysMaterial { density: 2500.0, friction: 0.2, restitution: 0.25, stiffness: 1.0, plasticity: 0.0, damping: 0.02, drag: 0.02 };
     /// Stone: rigid, heavy, rough, dead.
-    pub const STONE: PhysMaterial = PhysMaterial { density: 2600.0, friction: 0.8, restitution: 0.05, stiffness: 1.0, plasticity: 0.0, damping: 0.05 };
+    pub const STONE: PhysMaterial = PhysMaterial { density: 2600.0, friction: 0.8, restitution: 0.05, stiffness: 1.0, plasticity: 0.0, damping: 0.05, drag: 0.05 };
     /// Cloth (flags, curtains): light, soft, no stretch memory. Use with `Body::cloth()`.
-    pub const CLOTH: PhysMaterial = PhysMaterial { density: 300.0, friction: 0.6, restitution: 0.0, stiffness: 0.8, plasticity: 0.0, damping: 0.3 };
+    pub const CLOTH: PhysMaterial = PhysMaterial { density: 300.0, friction: 0.6, restitution: 0.0, stiffness: 0.8, plasticity: 0.0, damping: 0.3, drag: 0.3 };
     /// Jelly: soft, wobbly, keeps its volume, comes back to shape.
-    pub const JELLY: PhysMaterial = PhysMaterial { density: 1050.0, friction: 0.7, restitution: 0.1, stiffness: 0.35, plasticity: 0.0, damping: 0.6 };
+    pub const JELLY: PhysMaterial = PhysMaterial { density: 1050.0, friction: 0.7, restitution: 0.1, stiffness: 0.35, plasticity: 0.0, damping: 0.6, drag: 0.05 };
 
     /// Preset by name (`wood`, `metal`, `rubber`, `glass`, `stone`, `cloth`, `jelly`).
     pub fn preset(name: &str) -> Option<PhysMaterial> {
@@ -91,6 +95,9 @@ impl PhysMaterial {
         }
         if !(self.damping.is_finite() && self.damping >= 0.0) {
             return bad("damping", self.damping, ">= 0 per second");
+        }
+        if !(self.drag.is_finite() && self.drag >= 0.0) {
+            return bad("drag", self.drag, ">= 0 per second");
         }
         Ok(())
     }

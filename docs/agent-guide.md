@@ -106,6 +106,8 @@ measure one view, `--query 'gov=0'` to see the cost without the governor, `--que
   deformable; CLOTH with `Body::cloth().pinned(Pin::Left)` on a subdivided `Plane3d`. Custom:
   `PhysMaterial { stiffness: 0.6, plasticity: 0.3, ..PhysMaterial::METAL }`. Hollow things: `.mass(2.0)`.
   Ground (terrain heightfield), `Collider` footprints and the walker (kinematic capsule) take part automatically.
+  Falling: everything accelerates at `Gravity` (9.81 m/s²); `Body::dynamic().gravity(2.0)` = a heavier, snappier fall for one
+  body, `PhysMaterial { drag: 3.0, .. }` = a feather or a parachute (terminal speed = g / drag).
   Push a body: `commands.entity(e).insert(Kick(Vec3::new(0.0, 3.0, -5.0)))`; read `Velocity`. `Gravity`, `Wind`
   are resources. Deformables collide as their lattice (a box around the mesh); deformable-vs-deformable is not simulated.
 - **Look**: `Atmosphere` (resource) for sky/ambient/fog/beam; `moonlight(dir, lux)`; `Flashlight` fields on the

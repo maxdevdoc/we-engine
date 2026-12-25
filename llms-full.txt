@@ -222,13 +222,13 @@ fn populate(mut commands: Commands, ground: Res<Heightfield>, assets: Res<AssetS
   synthesized (no files, no codec). Footsteps and the flashlight click play automatically. Audio starts after
   the first tap/click (browser rule).
 - Physics: `PhysMaterial` (presets `WOOD METAL RUBBER GLASS STONE CLOTH JELLY`; fields `density` kg/m³ → mass from
-  volume, `friction`, `restitution` 0..1, `stiffness` 0..1 (1 = rigid), `plasticity` 0..1 (dents stay), `damping` /s;
+  volume, `friction`, `restitution` 0..1, `stiffness` 0..1 (1 = rigid), `plasticity` 0..1 (dents stay), `damping` /s (wobble of deformables), `drag` /s (air: terminal speed = g / drag);
   custom = `PhysMaterial { stiffness: 0.5, ..PhysMaterial::JELLY }`) + `Body` on a `Mesh3d` entity:
   `commands.spawn((Mesh3d(m), MeshMaterial3d(c), Transform::from_xyz(0.,3.,0.), Body::dynamic(), PhysMaterial::RUBBER))`.
   `Body::dynamic()` = rigid (Rapier) or deformable (own XPBD lattice; when stiffness < 1 or plasticity > 0);
   `Body::rigid()` / `::soft()` force it; `Body::cloth().pinned(Pin::Left)` (Plane3d with subdivisions, ≤ 4096 verts);
   `Body::fixed()`, `Body::kinematic()` (moved by your Transform); builders `.mass(kg)` (hollow things), `.cells(n)`,
-  `.fast()` (CCD), `.velocity(v)`, `.spin(w)`. Shape from the mesh (box / ball / convex hull / trimesh if fixed) or
+  `.fast()` (CCD), `.velocity(v)`, `.spin(w)`, `.gravity(2.0)` (falls at 2 g; everything else accelerates at `Gravity`, 9.81 m/s²). Shape from the mesh (box / ball / convex hull / trimesh if fixed) or
   `Shape::{Ball, Box, Capsule, Cylinder}`. `Kick(Vec3)` = one-shot impulse; `Velocity` (read); resources
   `Gravity(Vec3)`, `Wind { velocity, gust }` (cloth). Terrain heightfield and `Collider` footprints collide
   automatically; the walker pushes bodies. Errors WE-09xx. Physics is the `we` default feature `physics` (~0.42 MB br of
@@ -636,6 +636,8 @@ measure one view, `--query 'gov=0'` to see the cost without the governor, `--que
   deformable; CLOTH with `Body::cloth().pinned(Pin::Left)` on a subdivided `Plane3d`. Custom:
   `PhysMaterial { stiffness: 0.6, plasticity: 0.3, ..PhysMaterial::METAL }`. Hollow things: `.mass(2.0)`.
   Ground (terrain heightfield), `Collider` footprints and the walker (kinematic capsule) take part automatically.
+  Falling: everything accelerates at `Gravity` (9.81 m/s²); `Body::dynamic().gravity(2.0)` = a heavier, snappier fall for one
+  body, `PhysMaterial { drag: 3.0, .. }` = a feather or a parachute (terminal speed = g / drag).
   Push a body: `commands.entity(e).insert(Kick(Vec3::new(0.0, 3.0, -5.0)))`; read `Velocity`. `Gravity`, `Wind`
   are resources. Deformables collide as their lattice (a box around the mesh); deformable-vs-deformable is not simulated.
 - **Look**: `Atmosphere` (resource) for sky/ambient/fog/beam; `moonlight(dir, lux)`; `Flashlight` fields on the
@@ -1663,6 +1665,8 @@ pub struct Body {
     pub spin: Vec3,
     /// Cloth: which edge stays attached to the entity's transform.
     pub pin: Pin,
+    /// Multiplier of [`Gravity`] for this body: 1 = physical, 1.5-2.5 = the snappy fall many games use, 0 = floats.
+    pub gravity_scale: f32,
 }
 impl Body {
     pub fn dynamic() -> Body;
@@ -1676,6 +1680,8 @@ impl Body {
     pub fn fast(self) -> Self;
     pub fn velocity(self, v: Vec3) -> Self;
     pub fn spin(self, w: Vec3) -> Self;
+    /// Falls `scale` times faster than [`Gravity`] says (1 = physical, 0 = floats).
+    pub fn gravity(self, scale: f32) -> Self;
     pub fn pinned(self, pin: Pin) -> Self;
     /// Deformable with this material?
     pub fn is_deformable(&self, mat: &PhysMaterial) -> bool;
@@ -1717,8 +1723,12 @@ pub struct PhysMaterial {
     pub stiffness: f32,
     /// 0..=1: how much of a deformation beyond the yield strain stays (dents). 0 = elastic, 1 = clay.
     pub plasticity: f32,
-    /// Velocity damping per second, ≥ 0 (air drag / internal damping; jelly wobble dies out faster with more).
+    /// Internal damping per second, ≥ 0, of deformables: jelly wobble dies out faster with more. It never slows the
+    /// body as a whole (falling, flying, spinning): that is `drag`. Rigid bodies ignore it.
     pub damping: f32,
+    /// Air drag per second, ≥ 0, on the motion of the whole body. Everything falls at `Gravity`; the terminal speed
+    /// is g / drag: 0.05 (default) ≈ 200 m/s, 0.3 (cloth) ≈ 33 m/s, 3 (a feather, a parachute) ≈ 3 m/s.
+    pub drag: f32,
 }
 impl PhysMaterial {
     /// Wood crate: rigid, medium friction, little bounce.
@@ -2143,7 +2153,7 @@ Source of truth: `crates/we-quality/src/codes.rs` (mirrored in the CLI registry;
 
 | Code | What | Hint |
 |---|---|---|
-| **WE-0900** | PhysMaterial field out of range | Start from a preset and change one field: `PhysMaterial { stiffness: 0.5, ..PhysMaterial::JELLY }`. Ranges: density > 0 kg/m³, friction >= 0, restitution 0..=1, stiffness 0..=1 (1 = rigid), plasticity 0..=1, damping >= 0. |
+| **WE-0900** | PhysMaterial field out of range | Start from a preset and change one field: `PhysMaterial { stiffness: 0.5, ..PhysMaterial::JELLY }`. Ranges: density > 0 kg/m³, friction >= 0, restitution 0..=1, stiffness 0..=1 (1 = rigid), plasticity 0..=1, damping >= 0, drag >= 0. |
 | **WE-0901** | Body without a shape | Body needs a shape: put it on an entity with `Mesh3d` (shape from the mesh) or add `Shape::Box(half)` / `Shape::Ball(r)` / `Shape::Capsule{..}` (ClusterMesh entities have no CPU mesh). |
 | **WE-0902** | Deformable or cloth without a CPU mesh | Deformables and cloth deform a CPU mesh: spawn them with `Mesh3d(meshes.add(...))` (Cuboid, Sphere, Cylinder, Plane3d::default().mesh().subdivisions(16) for cloth). Use `Body::rigid()` for ClusterMesh/Shape-only bodies. |
 | **WE-0903** | Mesh too large for a deformable or cloth | Cloth simulates every vertex: keep it <= 4096 vertices (Plane3d subdivisions <= 63). Deformable volumes embed any mesh but cap at 65536 vertices; use a lower-poly mesh or `Body::rigid()`. |

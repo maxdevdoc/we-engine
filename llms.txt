@@ -217,13 +217,13 @@ fn populate(mut commands: Commands, ground: Res<Heightfield>, assets: Res<AssetS
   synthesized (no files, no codec). Footsteps and the flashlight click play automatically. Audio starts after
   the first tap/click (browser rule).
 - Physics: `PhysMaterial` (presets `WOOD METAL RUBBER GLASS STONE CLOTH JELLY`; fields `density` kg/m³ → mass from
-  volume, `friction`, `restitution` 0..1, `stiffness` 0..1 (1 = rigid), `plasticity` 0..1 (dents stay), `damping` /s;
+  volume, `friction`, `restitution` 0..1, `stiffness` 0..1 (1 = rigid), `plasticity` 0..1 (dents stay), `damping` /s (wobble of deformables), `drag` /s (air: terminal speed = g / drag);
   custom = `PhysMaterial { stiffness: 0.5, ..PhysMaterial::JELLY }`) + `Body` on a `Mesh3d` entity:
   `commands.spawn((Mesh3d(m), MeshMaterial3d(c), Transform::from_xyz(0.,3.,0.), Body::dynamic(), PhysMaterial::RUBBER))`.
   `Body::dynamic()` = rigid (Rapier) or deformable (own XPBD lattice; when stiffness < 1 or plasticity > 0);
   `Body::rigid()` / `::soft()` force it; `Body::cloth().pinned(Pin::Left)` (Plane3d with subdivisions, ≤ 4096 verts);
   `Body::fixed()`, `Body::kinematic()` (moved by your Transform); builders `.mass(kg)` (hollow things), `.cells(n)`,
-  `.fast()` (CCD), `.velocity(v)`, `.spin(w)`. Shape from the mesh (box / ball / convex hull / trimesh if fixed) or
+  `.fast()` (CCD), `.velocity(v)`, `.spin(w)`, `.gravity(2.0)` (falls at 2 g; everything else accelerates at `Gravity`, 9.81 m/s²). Shape from the mesh (box / ball / convex hull / trimesh if fixed) or
   `Shape::{Ball, Box, Capsule, Cylinder}`. `Kick(Vec3)` = one-shot impulse; `Velocity` (read); resources
   `Gravity(Vec3)`, `Wind { velocity, gust }` (cloth). Terrain heightfield and `Collider` footprints collide
   automatically; the walker pushes bodies. Errors WE-09xx. Physics is the `we` default feature `physics` (~0.42 MB br of

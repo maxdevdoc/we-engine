@@ -219,6 +219,7 @@ pub(crate) fn init_bodies(
                 pinned,
                 spawn: (t.rotation, t.translation, t.scale),
                 waiting: false,
+                gravity_scale: body.gravity_scale,
                 scratch: vec![],
                 normals: vec![],
             };
@@ -260,8 +261,9 @@ pub(crate) fn init_bodies(
         .pose(Pose::from_parts(t.translation, t.rotation))
         .linvel(body.velocity)
         .angvel(body.spin)
-        .linear_damping(mat.damping)
-        .angular_damping(mat.damping)
+        .linear_damping(mat.drag)
+        .angular_damping(mat.drag)
+        .gravity_scale(body.gravity_scale)
         .ccd_enabled(body.fast)
         .user_data(e.to_bits() as u128)
         .build();
@@ -384,6 +386,12 @@ pub(crate) fn step(
         clock.steps += n_steps as u64;
         n_steps = 0;
     }
+    // resting bodies sleep: a new gravity has to wake them
+    if n_steps > 0 && phys.rapier.gravity != gravity.0 {
+        phys.rapier.gravity = gravity.0;
+        phys.rapier.wake_up_all(true);
+        phys.soft.iter_mut().flatten().filter(|s| s.body.asleep).for_each(|s| s.body.wake());
+    }
     for _ in 0..n_steps {
         let ta = Instant::now();
         let phys = &mut *phys;
@@ -403,11 +411,12 @@ pub(crate) fn step(
             if let Some(f) = f
                 && !rb.is_sleeping()
                 && rb.translation().distance(f) > knobs.freeze_distance
+                // only what lies on something: nothing would wake a body frozen in mid-air
+                && rb.colliders().iter().any(|c| phys.rapier.narrow_phase.contact_pairs_with(*c).any(|p| p.has_any_active_contact()))
             {
                 rb.sleep();
             }
         }
-        phys.rapier.gravity = gravity.0;
         phys.rapier.integration_parameters.dt = dt;
         phys.rapier.integration_parameters.num_solver_iterations = knobs.solver_iterations.max(1) as usize;
         phys.rapier.step();
@@ -452,7 +461,7 @@ pub(crate) fn step(
             if slot.waiting {
                 // no slot: keep the shape, move as one rigid lump under gravity on the ground (no mid-air freeze)
                 let ground = phys.ground.as_ref().map(|g| &g.0);
-                slot.body.fall_rigid(dt, gravity.0, |x, z| ground.map_or(f32::MIN, |g| g.height(x, z)));
+                slot.body.fall_rigid(dt, gravity.0 * slot.gravity_scale, |x, z| ground.map_or(f32::MIN, |g| g.height(x, z)));
                 phys.soft[i] = Some(slot);
                 continue;
             }
@@ -467,7 +476,7 @@ pub(crate) fn step(
             let res = {
                 let wc = WorldContacts::gather(phys, lo - margin, hi + margin, &mut bodies);
                 let w = if slot.body.kind == SoftKind::Cloth { wind_now } else { Vec3::ZERO };
-                slot.body.step(dt, knobs.substeps, gravity.0, w, frame, &wc, &mut imps)
+                slot.body.step(dt, knobs.substeps, gravity.0 * slot.gravity_scale, w, frame, &wc, &mut imps)
             };
             match res {
                 Ok(st) => contacts += st.contacts,
