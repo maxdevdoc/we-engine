@@ -142,10 +142,12 @@ pub fn collider_tag(e: Entity, walker: bool) -> u128 {
 impl Physics {
     /// Fixed collider (no body) — bridges like the facade's `Collider` footprints use this.
     pub fn add_static(&mut self, collider: rapier3d::geometry::Collider) -> ColliderHandle {
+        self.queries_stale = true;
         self.rapier.insert_collider(collider, None)
     }
 
     pub fn remove_static(&mut self, h: ColliderHandle) {
+        self.queries_stale = true;
         self.rapier.remove_collider(h);
     }
 

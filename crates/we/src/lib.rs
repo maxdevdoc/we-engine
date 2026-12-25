@@ -37,6 +37,7 @@ mod physics;
 mod pipelined;
 pub mod prelude;
 mod report;
+mod sense;
 mod snapshot;
 #[cfg(feature = "audio")]
 mod sound;
@@ -54,6 +55,7 @@ pub use error::WeError;
 pub use footing::Footing;
 pub use cpu::CpuFrame;
 pub use report::{SceneReady, SceneReport};
+pub use sense::{RayHit, Rays, Zone, ZoneEvent};
 pub use snapshot::{Pose, PoseCatalog, TourState};
 #[cfg(feature = "audio")]
 pub use sound::{SoundKind, Sounds, Synth};
@@ -299,6 +301,7 @@ impl Plugin for WeRuntimePlugin {
             .init_resource::<WalkArea>()
             .init_resource::<Atmosphere>()
             .init_resource::<PoseCatalog>()
+            .add_message::<ZoneEvent>()
             .init_resource::<SceneReport>()
             .init_resource::<SceneReady>()
             .init_resource::<report::Probe>()
@@ -327,6 +330,10 @@ impl Plugin for WeRuntimePlugin {
                     .chain()
                     .after(WeSet::Player),
             );
+        #[cfg(feature = "physics")]
+        app.add_systems(Update, sense::zones.after(WeSet::Player).after(we_physics::PhysicsSet::Writeback));
+        #[cfg(not(feature = "physics"))]
+        app.add_systems(Update, sense::zones.after(WeSet::Player));
         // physics between the walker and the snapshot/report: walker capsule current, bodies written back
         #[cfg(feature = "physics")]
         app.configure_sets(Update, we_physics::PhysicsSet::Sync.after(WeSet::Player))

@@ -53,6 +53,7 @@ const USAGE: &str = "usage:
   we-cluster prop <in.gltf|glb> -o <dir/stem.glb> [--scale 1] [--origin x,y,z] [--rotate rx,ry,rz] [--normal-maps] [--double-sided] [--max-texture 512] [--tint ..]
          static mesh -> one small .glb for `Prop` (grip at --origin, then rotated (degrees), then scaled; textures as .wetex)
 TERRAIN (build): [--heightfield]
+COLLISION (build): [--collider] [--collider-error 0.02]  writes <stem>.wecol for `SolidMesh` (floors, stairs, doorways; leaves marked with --foliage left out)
 TEXTURES (build/gen): [--max-texture 2048] [--no-textures] [--texgen preset,...] [--tex-size 512] [--uv-scale 1] [--triplanar] [--quality 1]
 FOLIAGE: [--foliage <name-glob>] [--no-foliage] [--no-impostor] [--foliage-error 0.2] [--impostor-grid 8] [--impostor-tile 128] [--max-card-radius 0.05]
 GRASS: [--grass <name-glob>] [--max-blade-aspect 1.5]  (blades thin to fewer, wider single-triangle blades; no impostor)";
@@ -70,7 +71,7 @@ impl Args {
         let mut flags = Vec::new();
         let mut it = std::env::args().skip(1);
         while let Some(a) = it.next() {
-            if a == "--json" || a == "--no-foliage" || a == "--no-impostor" || a == "--no-textures" || a == "--png" || a == "--triplanar" || a == "--heightfield" || a == "--normal-maps" || a == "--double-sided" || a == "--single-sided" {
+            if a == "--json" || a == "--no-foliage" || a == "--no-impostor" || a == "--no-textures" || a == "--png" || a == "--triplanar" || a == "--heightfield" || a == "--collider" || a == "--normal-maps" || a == "--double-sided" || a == "--single-sided" {
                 flags.push((a, None));
             } else if a.starts_with('-') {
                 let v = it.next();
@@ -178,6 +179,14 @@ fn build_and_write(mut mesh: we_cluster::SourceMesh, out: &PathBuf, a: &Args, te
         textures = material::write_material_textures(out_dir(out), &stem, &mesh.materials, a.num("--max-texture", 2048)?, &tex_options(a)?, &mut names)?;
         mesh.texture_names = names;
     }
+    // before the build: it appends derived vertices to the mesh
+    let mut collider = Value::Null;
+    if a.has("--collider") {
+        let c = we_cluster::collider::build_collider(&mesh, a.num("--collider-error", 0.02f32)?)?;
+        let (path, b) = (out.with_extension("wecol"), c.encode());
+        std::fs::write(&path, &b).map_err(|e| format!("{}: {e}", path.display()))?;
+        collider = json!({ "wecol": path.display().to_string(), "bytes": b.len(), "triangles": c.triangles.len() });
+    }
     let (bytes, dag) = build_wecl(&mut mesh, &opts)?;
     let total = t.elapsed().as_secs_f64();
     std::fs::write(out, &bytes).map_err(|e| format!("{}: {e}", out.display()))?;
@@ -193,6 +202,7 @@ fn build_and_write(mut mesh: we_cluster::SourceMesh, out: &PathBuf, a: &Args, te
         "textures": textures,
         "impostor_atlas": atlas,
         "heightfield": heightfield,
+        "collider": collider,
         "output": out.display().to_string(),
         "build_seconds": (dag.build_seconds * 1000.0).round() / 1000.0,
         "total_seconds": (total * 1000.0).round() / 1000.0,
@@ -207,6 +217,9 @@ fn print_human(v: &Value) {
     let s = v.get("stats").unwrap_or(v);
     if let Some(out) = v.get("output") {
         println!("wrote {}", out.as_str().unwrap_or(""));
+    }
+    if let Some(c) = v.get("collider").filter(|c| !c.is_null()) {
+        println!("wrote {} ({} triangles, {} bytes)", c["wecol"].as_str().unwrap_or(""), c["triangles"], c["bytes"]);
     }
     if let Some(t) = v.get("build_seconds") {
         println!("build: {t} s (total {} s)", v["total_seconds"]);

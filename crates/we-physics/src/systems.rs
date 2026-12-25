@@ -307,6 +307,7 @@ pub(crate) fn sync_ground(mut phys: ResMut<Physics>, ground: Option<Res<crate::G
     }
     let h = phys.rapier.insert_collider(g.collider(), None);
     phys.ground = Some((g.clone(), h));
+    phys.queries_stale = true;
 }
 
 /// Kinematic bodies follow their Transform; fixed ones are teleported when it changes. Parts of a bigger object
