@@ -19,6 +19,9 @@ pub use crate::{Body, Gravity, Impact, Kick, PhysMaterial, Pin, Shape, SolidMesh
 pub use crate::{RayHit, Rays, Zone, ZoneEvent};
 // --- we: mirrors, chrome, glass, cached lighting (we-probes) -----------------------------------------------
 pub use crate::{Chrome, Glass, Mirror, ProbeLit, ProbeVolume};
+// --- we: interface, sound files, saves (decision 0036) ------------------------------------------------------
+pub use crate::{Anchor, Mixer, Panel, Saves, SoundFile, Ui};
+pub use serde::{Deserialize, Serialize};
 // --- we: sound (cargo feature `audio`) -------------------------------------------------------------------
 #[cfg(feature = "audio")]
 pub use crate::{SoundKind, Sounds};

@@ -38,15 +38,15 @@ the repository is ~500k tokens of Rust and ~150k tokens of docs.
 
 | crate | what it is | lines of Rust |
 |---|---|---|
-| `we` | # we — 3D games for the web (WebGPU PWA) written by agents | 6135 |
-| `we-cli` | `we`: build, serve and run the engine on real targets; every result is JSON, every failure a `WE-xxxx` code | 6866 |
-| `we-cluster` | `we-cluster`: offline cluster LOD DAG builder ("Nanite-lite" for WebGPU without 64-bit atomics) | 8373 |
+| `we` | # we — 3D games for the web (WebGPU PWA) written by agents | 8085 |
+| `we-cli` | `we`: build, serve and run the engine on real targets; every result is JSON, every failure a `WE-xxxx` code | 6885 |
+| `we-cluster` | `we-cluster`: offline cluster LOD DAG builder ("Nanite-lite" for WebGPU without 64-bit atomics) | 8492 |
 | `we-clusters-bevy` | `we-clusters-bevy`: GPU cluster LOD ("Nanite-lite") runtime for Bevy 0.20 on WebGPU. | 5868 |
 | `we-compat` | Browser compatibility layer of `we`. | 1330 |
 | `we-doc-examples` | Goal C9 ("all examples are tests"): the ```rust blocks of llms.txt and docs/agent-guide.md and the `we new` | 68 |
 | `we-light` | `we-light`: night lighting that looks good and fits a phone (week 6). | 4443 |
 | `we-mcp` | we-mcp: MCP server over stdio (newline-delimited JSON-RPC 2.0). Hand-written: initialize, ping, | 358 |
-| `we-physics` | # we-physics — materials and physics for agent-written games | 2748 |
+| `we-physics` | # we-physics — materials and physics for agent-written games | 3096 |
 | `we-probes` | `we-probes`: a memoized lighting cache for WebGPU (no hardware ray tracing) and the reflective surfaces that | 2307 |
 | `we-quality` | `we-quality` — engine layer L3: device profiles, budgets, GPU timing, the quality governor and the | 5780 |
 | `we-snapshot` | `we-snapshot`: frame snapshots and perceptual comparison for the `we` engine. | 746 |
@@ -55,19 +55,23 @@ the repository is ~500k tokens of Rust and ~150k tokens of docs.
 
 Open a file from this list at the part you need (`grep -n 'fn name'`, then read that range), not whole.
 
-### we (+11 smaller files)
+### we (+13 smaller files)
 
 | file | lines | what |
 |---|---|---|
 | `src/character.rs` | 898 | Animated, skinned characters: [`Character`] loads a `.glb` made by `we-cluster character` (one skeleton, the |
-| `src/report.rs` | 892 | Probe and final report (what `we run` returns): stage beacons, first frame, scene-ready, frame p50/p95/max |
-| `src/snapshot.rs` | 478 | Named camera poses: deterministic snapshots (`?pose=x&snapshot=1`, used by `we snapshot`), pinned views |
-| `src/web.rs` | 467 | Page bridge. On wasm the probe lives in a wasm-bindgen `inline_js` module: it is imported (and its top level |
+| `src/report.rs` | 891 | Probe and final report (what `we run` returns): stage beacons, first frame, scene-ready, frame p50/p95/max |
+| `src/footing.rs` | 638 | How the player and the [`crate::Mover`]s stand and move (decision 0035): on the terrain, and on every solid body |
+| `src/snapshot.rs` | 487 | Named camera poses: deterministic snapshots (`?pose=x&snapshot=1`, used by `we snapshot`), pinned views |
+| `src/ui.rs` | 480 | The game's interface: text, bars, messages, menus, inventory, the game's own keys and touch buttons ([`Ui`], |
+| `src/web.rs` | 469 | Page bridge. On wasm the probe lives in a wasm-bindgen `inline_js` module: it is imported (and its top level |
+| `src/lib.rs` | 431 | # we — 3D games for the web (WebGPU PWA) written by agents |
 | `src/world.rs` | 422 | Scene helpers: terrain heightfield, scattering, colliders, night atmosphere (fog + ambient), moonlight. |
-| `src/third_person.rs` | 413 | Third-person player: [`ThirdPerson`] next to a [`Walker`] turns the first-person walker into a body you see |
-| `src/lib.rs` | 409 | # we — 3D games for the web (WebGPU PWA) written by agents |
-| `src/walker.rs` | 380 | First-person walker: desktop WASD + mouse look (pointer lock on click), Shift run, F flashlight; |
+| `src/third_person.rs` | 408 | Third-person player: [`ThirdPerson`] next to a [`Walker`] turns the first-person walker into a body you see |
+| `src/walker.rs` | 397 | First-person walker: desktop WASD + mouse look (pointer lock on click), Shift run, F flashlight; |
 | `src/sound.rs` | 287 | Sound (feature `audio`): procedural sounds on Bevy audio (rodio → cpal → WebAudio on the web), so a game |
+| `src/soundfile.rs` | 286 | The game's own sound files: effects, voices, music ([`SoundFile`], [`Mixer`]; decision 0036). The browser decodes |
+| `src/sense.rs` | 278 | What a game asks about the space around the player: who is inside a [`Zone`], what a ray hits ([`Rays`]). |
 | `src/config.rs` | 247 | Run configuration: page URL query (web) or `--k v` args / `WE_QUERY` (native), device profile choice. |
 | `src/weather.rs` | 158 | Weather and fire: the [`Weather`] resource (`Clear / Fog / Rain / Snow`, intensity, wind) and the [`Fire`] |
 
@@ -76,9 +80,9 @@ Open a file from this list at the part you need (`grep -n 'fn name'`, then read 
 | file | lines | what |
 |---|---|---|
 | `src/run.rs` | 1295 | `we devices`, `we run`, `we report`: open the page on a real target, correlate reports by run nonce, |
-| `src/serve.rs` | 874 | `we serve`: tiny HTTP/1.1 dev server (std::net, thread per connection, keep-alive), optional TLS (rustls+ring). |
+| `src/serve.rs` | 878 | `we serve`: tiny HTTP/1.1 dev server (std::net, thread per connection, keep-alive), optional TLS (rustls+ring). |
 | `src/build.rs` | 674 | `we build web`: cargo (wasm32) -> wasm-bindgen -> [wasm-opt] -> copy web shell -> brotli (+gzip) -> dist/. |
-| `src/errors.rs` | 589 | Error registry: every failure the agent sees carries a stable `WE-xxxx` code, a message and a fix hint. |
+| `src/errors.rs` | 604 | Error registry: every failure the agent sees carries a stable `WE-xxxx` code, a message and a fix hint. |
 | `src/docs.rs` | 554 | `we docs [--check]`: generates `llms-full.txt` (goal C9: one file a model reads whole, <= 60k tokens) from |
 | `src/profile_report.rs` | 550 | `we report --profile <id> [--emulate / --device <dev> / --run <id>] [--poses a,b] [--skip-flip] [--skip-ms]`: |
 | `src/cert.rs` | 430 | Dev TLS leaf for `we serve --https`: make sure the leaf certificate covers every address a phone may use |
@@ -89,7 +93,7 @@ Open a file from this list at the part you need (`grep -n 'fn name'`, then read 
 | `src/stamp.rs` | 204 | Engine source stamp: which engine sources a wasm was compiled from. |
 | `src/util.rs` | 150 |  |
 
-### we-cluster (+5 smaller files)
+### we-cluster (+6 smaller files)
 
 | file | lines | what |
 |---|---|---|
@@ -98,7 +102,7 @@ Open a file from this list at the part you need (`grep -n 'fn name'`, then read 
 | `src/foliage.rs` | 740 | Foliage-aware LOD: leaf cards (small disconnected components) cannot be simplified by edge |
 | `examples/render_cut.rs` | 496 | End-to-end GPU path, headless: `.wecl` sections uploaded as-is → compute LOD cut + frustum |
 | `src/tex.rs` | 473 | Textures for cluster meshes: decode (PNG/JPEG), resize, encode once to **UASTC** (Basis Universal, |
-| `src/main.rs` | 458 | `we-cluster` CLI. |
+| `src/main.rs` | 471 | `we-cluster` CLI. |
 | `src/procgen.rs` | 413 | Deterministic procedural test meshes (terrain, rock, tree) of a requested triangle count, |
 | `src/gltf_io.rs` | 406 | glTF 2.0 input (all triangle primitives of the default scene, node transforms baked, merged |
 | `src/texgen.rs` | 358 | Procedural PBR texture sets (CC0 by construction: generated from noise here, no source images): |
@@ -110,7 +114,7 @@ Open a file from this list at the part you need (`grep -n 'fn name'`, then read 
 | `src/mesh.rs` | 224 | Source mesh: indexed triangles with positions, normals and (optional) UVs, vertex colours and |
 | `src/material.rs` | 188 | Material slots of a `.wecl` v3 (glTF metallic-roughness, one record per slot) and their texture |
 | `shaders/cluster_draw_foliage.wgsl` | 172 | Foliage-aware variant of `cluster_draw.wgsl` (.wecl v2): same vertex path, plus cluster flags |
-| `src/lib.rs` | 163 | `we-cluster`: offline cluster LOD DAG builder ("Nanite-lite" for WebGPU without 64-bit atomics) |
+| `src/lib.rs` | 167 | `we-cluster`: offline cluster LOD DAG builder ("Nanite-lite" for WebGPU without 64-bit atomics) |
 
 ### we-clusters-bevy (+3 smaller files)
 
@@ -159,14 +163,14 @@ Open a file from this list at the part you need (`grep -n 'fn name'`, then read 
 |---|---|---|
 | `src/main.rs` | 358 | we-mcp: MCP server over stdio (newline-delimited JSON-RPC 2.0). Hand-written: initialize, ping, |
 
-### we-physics (+2 smaller files)
+### we-physics (+4 smaller files)
 
 | file | lines | what |
 |---|---|---|
 | `src/xpbd.rs` | 1026 | Deformable bodies: an own XPBD solver (pure, no Bevy ECS) for lattice-embedded volumes and cloth. |
-| `src/systems.rs` | 657 | ECS side: create bodies from components, run fixed steps, write transforms and deformed meshes back. |
-| `src/world.rs` | 403 | The physics world resource: Rapier rigid bodies + our XPBD deformables, ground heightfield, stats. |
-| `src/lib.rs` | 306 | # we-physics — materials and physics for agent-written games |
+| `src/systems.rs` | 752 | ECS side: create bodies from components, run fixed steps, write transforms and deformed meshes back. |
+| `src/world.rs` | 426 | The physics world resource: Rapier rigid bodies + our XPBD deformables, ground heightfield, stats. |
+| `src/lib.rs` | 355 | # we-physics — materials and physics for agent-written games |
 | `src/material.rs` | 163 | [`PhysMaterial`]: what a body is made of. One component, seven presets, every field in plain units. |
 
 ### we-probes (+3 smaller files)
@@ -215,6 +219,7 @@ Open a file from this list at the part you need (`grep -n 'fn name'`, then read 
 | `spikes/character` | Week 15 demo: an animated third-person character on the walker-template terrain. |
 | `spikes/cluster-forest` | Week-5 demo: a night forest of instanced cluster-LOD meshes (`.wecl`) through `we-clusters-bevy`. |
 | `spikes/governor-demo` | Week 7 demo: a heavy procedural night scene with a load dial, wired to `we-quality` |
+| `spikes/mechanics` | Week 18 test stand (not a game) for the mechanics of decisions 0035 and 0036: a two-storey house walked through its |
 | `spikes/night-light` | Week 6 demo: night clearing (cabin, lake, fir forest) lit by a flashlight, the moon and a warm |
 | `spikes/ocean` | Ocean spike (week 10): the engine's open sea and sky in the manner of Ivan Aivazovsky. |
 | `spikes/physics` | Week 9 physics demo on the `we` facade: one `PhysMaterial` per mesh decides how it behaves. |
@@ -259,3 +264,5 @@ The title is the conclusion. Read a record only when you change what it decided.
 - `0032` Weather and fire: one particle pipeline for rain, snow, splashes, flames, embers and smoke (4k tokens)
 - `0033` Animated third-person character: Bevy glTF + animation behind `we/character`, offline `we-cluster character` (5k tokens)
 - `0034` The polygon benchmark is a fractal; the walker benchmark and the demo game are gone (1k tokens)
+- `0035` The player walks on solid bodies: floors, stairs, bridges, lifts; zones, rays and impacts (1k tokens)
+- `0036` Interface, sound files and saves belong to the page (1k tokens)

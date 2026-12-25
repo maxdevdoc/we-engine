@@ -1,0 +1,19 @@
+[package]
+name = "mechanics-spike"
+version = "0.0.0"
+edition.workspace = true
+license.workspace = true
+publish = false
+description = "Week 18 test stand (not a game): a two-storey house from a collision mesh, a lift, zones, rays, menus, sound files and saves, with a self-test"
+
+[package.metadata.we]
+poses = "outside,upstairs,stairs"
+
+[dependencies]
+we = { path = "../../crates/we" }
+# `#[derive(Component)]` expands to `bevy::ecs` paths
+bevy = { workspace = true }
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+# the self-test clicks the page's own buttons
+wasm-bindgen = "=0.2.130"

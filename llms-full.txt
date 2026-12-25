@@ -117,17 +117,43 @@ fn populate(mut commands: Commands, ground: Res<Heightfield>, assets: Res<AssetS
   player out of water); `Atmosphere { sky, ambient, ambient_brightness, fog_color, fog_density, volumetric_density,
   beam, fog_height: Option<y>, fog_falloff }` (resource; night defaults; `fog_height: Some(lake + 1.5)` = height fog,
   mist in hollows thinning above); `moonlight(dir, lux)`.
-- Player: `Walker` (speed, run_speed, eye_height, radius, yaw, pitch, look_sensitivity, flashlight, fov_deg;
-  `Walker::at(x,z)`, `Walker::looking(x,z,toward)`), `WalkerCamera` (its camera: add post effects there),
+- Player: `Walker` (speed, run_speed, eye_height, radius, yaw, pitch, look_sensitivity, flashlight, fov_deg,
+  step_height 0.35, jump_height 0 = no jump; `Walker::at(x,z)`, `Walker::looking(x,z,toward)`), `WalkerCamera` (its camera: add post effects there),
   `Flashlight { on, intensity, range, angle, color }` (spot light + shadow + volumetric beam), `WalkInput`
   (this frame's movement/look/run/toggle/touch). Desktop: click = pointer lock, WASD/arrows, mouse, Shift, F.
   Touch: left half = stick, right half = drag look, round F button. Native: click grabs the cursor, Esc frees.
+- Floors, stairs, bridges, lifts (docs/decisions/0035-walking-on-solids.md): the player and `Mover`s walk on the terrain and on
+  every solid body: `Body::fixed()` on a `Mesh3d` (a mesh with a doorway keeps it open), `Body::kinematic()` (moved by your
+  `Transform`: lifts carry, doors push), and models: `we-cluster build house.glb -o house.wecl --collider` ->
+  `(ClusterMesh(assets.load("house.wecl")), SolidMesh(assets.load("house.wecol")), Transform::default())`. Steps up to
+  `step_height`, slopes up to 50 degrees; dynamic crates carry too. Start upstairs: a `Transform` with that y (y = 0 means "on the
+  terrain"). State: `Footing { grounded, floor: Option<Entity>, vertical_speed, altitude }` (`we::Footing`) on the same entity.
+  `Collider` footprints stay columns without a top (trees, rocks). Nothing below a terrain is walkable. Pose upstairs:
+  `PoseCatalog::floor_pose(name, [x, y, z], [toward_x, toward_z])`.
+- Zones, rays, impacts: `(Zone::cuboid(hx, hy, hz) | Zone::ball(r), Transform)` + `MessageReader<ZoneEvent>` `{ zone, who, entered }`
+  (player, movers, dynamic bodies), or `zone.contains(e)`. System parameter `Rays`: `rays.look(2.5)` = what the player looks at
+  within 2.5 m of them, `rays.cast(from, dir, max)`, `rays.cast_except(Some(me), ..)` -> `Option<RayHit { entity, point, normal,
+  distance }>` (entity `None` = terrain; only things with a `Body`, `SolidMesh`, `Collider`, `Mover`). `MessageReader<Impact>`
+  `{ a, b, point, speed }` = a dynamic body hit something (once per contact, m/s).
+- Interface (docs/decisions/0036-interface-sound-saves.md), `ResMut<Ui>`, call as often as you like: `ui.label(id, Anchor::TopLeft, "text")`,
+  `ui.bar(id, anchor, "Health", 0..1)` + `bar_color`, `ui.hide(id)`, `ui.toast("Saved", 2.0)`; `ui.open(Panel::new("bag", "Bag").text(..)
+  .slot(id, label, count).icon("key.png").selected(true).slider(id, label, v).button(id, label).button_if(on, id, label).closable()
+  .close_key(KeyCode::KeyI))` (stops game time and the player; `.live()` = time goes on), `ui.close()`, `ui.clicked(id)`,
+  `ui.slider(id) -> Option<f32>`, `ui.closed(panel)`, `ui.any_open()`; `ui.menu_requested()` = Escape / touch button (`ui.menu_button(true)`) /
+  hidden tab; `ui.action("take", KeyCode::KeyE, "Take")` = key + round touch button -> `ui.pressed("take")`, `ui.held(..)`; `ui.style(css)`.
+  Any language. Not in snapshots, not drawn natively; in `we run` panels stay shut without `?ui=1`.
+- Sound files (no cargo feature; mp3, m4a, wav in web/assets/): `commands.spawn(SoundFile::once("door.mp3"))` (despawns itself: give it its own
+  entity), `::looped`, `::music` (one at a time, crossfade, plays through a pause), `::interface`; `.volume(v)`, `.pitch(p)`, `.from_here(reach_m)` + `Transform`
+  = positional; despawn = stop. `ResMut<Mixer> { master, music, effects }`, `mixer.preload(&["shot.mp3"])`. Missing file: WE-0714.
+- Saves: `Res<Saves>`: `saves.write("auto", &value)? / .read::<T>("auto") -> Option<T> / .delete / .list()`, `T` = `#[derive(Serialize,
+  Deserialize)] #[serde(crate = "we::serde")]`; localStorage, ~5 MB; new fields need `#[serde(default)]`. WE-0715, WE-0716.
+  Runs and snapshots use memory (`?saves=1` = the real ones). Demo of all of this: `spikes/mechanics`.
 - Third person (docs/decisions/0033-character.md): `commands.spawn((Walker::at(x, z), ThirdPerson::default()))` = the same
   walker seen from an orbit camera behind it (controls unchanged; Space / touch button = jump); the body is a grey
   capsule until you add `Character::new("hero.glb")` to the same entity (cargo feature `character` of `we`).
   `ThirdPerson { distance, min_distance, height, shoulder, turn_speed, jump_height, gravity, .. }`; state to read:
   `facing`, `altitude`, `speed`, `camera_distance`. The camera is pulled in so it stays above the terrain, outside
-  `Collider` footprints and in front of fixed `Body` walls. The jump is the body's arc (footprints are not jumped over).
+  `Collider` footprints and in front of fixed `Body` walls. The jump lands on what is below: a crate, a ledge.
   Poses: `ground_pose` = the player stands there, camera behind (the gameplay view); `pose(eye, target)` = that exact
   camera, the body stays where it stood. While a free pose is pinned (`?pose=`, snapshots) `facing`, `altitude` and
   the `Character` state are yours (set them per pose to show a state).
@@ -156,7 +182,7 @@ fn populate(mut commands: Commands, ground: Res<Heightfield>, assets: Res<AssetS
   `.and_hold()` keeps the last frame (death). **Hit test**: `sweep_hits(hilt, tip, blade_radius, enemy_centre, enemy_radius)`
   (segment against sphere; hilt/tip from the prop's `GlobalTransform`). **NPCs**: `Mover::new(radius)` next to a
   `Character`: set `mover.velocity` (x, z m/s) or `mover.go_to(from, target, speed, stop_distance)`; it walks the
-  heightfield inside the `WalkArea` (margin, `min_ground` shore), keeps out of `Collider`s, walkers and other movers, turns to face its way and feeds `Character::speed`.
+  terrain and solid floors inside the `WalkArea` (margin, `min_ground` shore), keeps out of `Collider`s, walkers and other movers, turns to face its way and feeds `Character::speed`.
   Do not put a `Collider` on a moving entity (its physics footprint stays where it was spawned). Another rig (a
   spider) goes through the same tool with its own file as mesh and clip library: `we-cluster character Spider.glb
   --clips Spider.glb -o web/assets/spider.glb`, then `Character::new("spider.glb").clips("Spider_Idle", "Spider_Walk",
@@ -218,7 +244,7 @@ fn populate(mut commands: Commands, ground: Res<Heightfield>, assets: Res<AssetS
   `Fire { shadows: false, ..Fire::campfire() }` for the second and third fire. Demo: `spikes/weather` (`?weather=rain|snow|fog`).
 - Own components/resources: `#[derive(Component)]`, `#[derive(Resource)]` work (the template's Cargo.toml lists
   `bevy` without features for the derive paths; keep that line). `DetectChanges` (`is_added()`, `is_changed()`) is in the prelude.
-- Sound (cargo feature `audio` of `we`): `Res<Sounds>` -> `sounds.ambient(SoundKind::Wind, 0.3)`, `.at(kind, pos, vol)`
+- Synthesized sound (cargo feature `audio` of `we`): `Res<Sounds>` -> `sounds.ambient(SoundKind::Wind, 0.3)`, `.at(kind, pos, vol)`
   (3D, walker camera listens), `.once(SoundKind::Click, vol)`; kinds Wind, Crickets, Rain, Step, Click are
   synthesized (no files, no codec). Footsteps and the flashlight click play automatically. Audio starts after
   the first tap/click (browser rule).
@@ -229,7 +255,7 @@ fn populate(mut commands: Commands, ground: Res<Heightfield>, assets: Res<AssetS
   `Body::dynamic()` = rigid (Rapier) or deformable (own XPBD lattice; when stiffness < 1 or plasticity > 0);
   `Body::rigid()` / `::soft()` force it; `Body::cloth().pinned(Pin::Left)` (Plane3d with subdivisions, ≤ 4096 verts);
   `Body::fixed()`, `Body::kinematic()` (moved by your Transform); builders `.mass(kg)` (hollow things), `.cells(n)`,
-  `.fast()` (CCD), `.velocity(v)`, `.spin(w)`, `.gravity(2.0)` (falls at 2 g; everything else accelerates at `Gravity`, 9.81 m/s²). Shape from the mesh (box / ball / convex hull / trimesh if fixed) or
+  `.fast()` (CCD), `.velocity(v)`, `.spin(w)`, `.gravity(2.0)` (falls at 2 g; everything else accelerates at `Gravity`, 9.81 m/s²). Shape from the mesh (box / ball / convex hull / trimesh if fixed and not convex) or
   `Shape::{Ball, Box, Capsule, Cylinder}`. `Kick(Vec3)` = one-shot impulse; `Velocity` (read); resources
   `Gravity(Vec3)`, `Wind { velocity, gust }` (cloth). Terrain heightfield and `Collider` footprints collide
   automatically; the walker pushes bodies. Errors WE-09xx. Physics is the `we` default feature `physics` (~0.42 MB br of
@@ -449,7 +475,7 @@ fn enemies(
 `pipelined=0` (web default 1: render world of frame n runs before the main world of n+1, docs/decisions/0021) ·
 `gpuevery=N` GPU timestamps every N-th frame (iPhone profiles 8: timed frames are not overlapped by iOS Safari) ·
 `gputime=0` no GPU timer · `govfeed=last` pre-ADR-0024 governor feed (A/B) · `taav=0|1|2|3` TAA resolve full/lean/lean+Catmull-Rom/copy (iPhone profiles: lean) ·
-`simt=S` simulated seconds before a snapshot · `physlevel=N` pin the physics rung · `physgov=0` physics governor off.
+`ui=1` panels may open in a measured run · `sound=1` sound files are heard in it · `saves=1` real saves in it · `simt=S` simulated seconds before a snapshot · `physlevel=N` pin the physics rung · `physgov=0` physics governor off.
 Native snapshot: `cargo run -- --pose cabin --out shots/cabin.png`. Native offline video (fixed 1/fps step, every
 frame piped to ffmpeg H.264, then exit): `cargo run -- --video out.mp4 --fps 30 --secs 20 --w 1920 --h 1080 [--stills 90,300]`
 (`WE_FFMPEG`, `WE_VIDEO_CRF` default 20).
@@ -461,6 +487,7 @@ frame piped to ffmpeg H.264, then exit): `cargo run -- --video out.mp4 --fps 30 
 - `we-cluster build in.glb -o out.wecl [--foliage 'leaf*'] [--no-impostor]` — your glTF -> cluster LOD DAG.
   Foliage (leaf cards) gets an alpha-tested path and far impostors (atlas `.wetex` + `.ktx2` next to the .wecl, keep
   them together; older files with PNG atlases: `we-cluster atlas file.wecl` converts them).
+  `--collider` also writes `out.wecol` for `SolidMesh` (2 cm, `--collider-error`; leaves named by `--foliage` are left out).
   Grass: `--grass 'blade*'` (names of the blade meshes/materials; glTF `extras.we_foliage: false` would override it).
   Without it thin blades are simplified as solid geometry and vanish by ~9 m (a 600-blade patch drops to 37
   triangles); with it far levels keep fewer, wider single-triangle blades with the same total area (same patch:
@@ -641,6 +668,15 @@ measure one view, `--query 'gov=0'` to see the cost without the governor, `--que
   body, `PhysMaterial { drag: 3.0, .. }` = a feather or a parachute (terminal speed = g / drag).
   Push a body: `commands.entity(e).insert(Kick(Vec3::new(0.0, 3.0, -5.0)))`; read `Velocity`. `Gravity`, `Wind`
   are resources. Deformables collide as their lattice (a box around the mesh); deformable-vs-deformable is not simulated.
+- **Buildings**: export the house as one .glb with real walls, floors, stairs (steps up to 0.35 m) and door openings
+  (≥ 0.9 m wide, ≥ 1.9 m high), build it with `--collider`, spawn `ClusterMesh` + `SolidMesh` together. Simple parts: `Mesh3d` +
+  `Body::fixed()`. A lift or a door is `Body::kinematic()` whose `Transform` you move; a door can be a child of its hinge. Check with a
+  `floor_pose` on every floor and by walking there. Do not put `Collider` rectangles where somebody should walk above or below.
+- **Interaction**: declare `ui.action("use", KeyCode::KeyE, "Use")`, ask `rays.look(2.5)`, show a hint label while the entity is one of
+  yours, act on `ui.pressed("use")`. Rooms, checkpoints, traps: a `Zone` with a component of your own, react to `ZoneEvent`.
+- **Menus and pause**: open a `Panel` on `ui.menu_requested()`; a title screen is a panel opened at Startup. Systems keep running while
+  time stands still: use `time.delta_secs()` (0 then) for everything that moves. Save at events (checkpoint, menu), not on exit: a
+  closed tab gives no last frame. Every message to the player goes through `Ui`; `#hud` is the engine's debug overlay.
 - **Look**: `Atmosphere` (resource) for sky/ambient/fog/beam; `moonlight(dir, lux)`; `Flashlight` fields on the
   flashlight entity (query `&mut Flashlight`); camera effects on the `WalkerCamera` entity
   (`Single<Entity, With<WalkerCamera>>`, then `commands.entity(e).insert(...)` with anything from `we::bevy`).
@@ -867,7 +903,7 @@ Every ```rust block in llms.txt and this guide is a complete file and is compile
 editing llms.txt, this guide, docs/errors.md, docs/formats/*.md or the prelude, run `we docs` and commit
 `llms-full.txt` (CI: `we docs --check`, WE-0112 when stale).
 
-# Part 3. API: `use we::prelude::*;` (124 names; generated from the sources)
+# Part 3. API: `use we::prelude::*;` (138 names; generated from the sources)
 
 Engine items with their doc comments, derives, public fields, inherent methods and trait impls.
 Private fields are omitted (build such structs with their constructors or `..default()`).
@@ -978,6 +1014,12 @@ pub enum WeError {
     BadQualityTuning { profile: String, detail: String },
     /// Warning: more visible [`crate::Fire`]s than the effects budget draws; the far ones have a light but no flames.
     FireBudget { fires: u32, drawn: u32, quality: String },
+    /// Warning: a [`crate::SoundFile`] did not load or decode: it stays silent.
+    SoundLoad { path: String, detail: String },
+    /// Warning: a saved game does not read as the type asked for.
+    SaveUnreadable { slot: String, detail: String },
+    /// A save was not written; the previous one is still there.
+    SaveFailed { slot: String, detail: String },
     /// Warning: a pose put the camera inside a [`crate::Collider`] footprint; the camera was moved out.
     PoseInCollider { pose: String, moved_m: f32, at: [f32; 2] },
     /// Warning: a [`crate::Character`] was asked for a clip its `.glb` does not have.
@@ -1193,6 +1235,10 @@ pub struct Walker {
     pub flashlight: bool,
     /// Vertical field of view, degrees.
     pub fov_deg: f32,
+    /// Highest step taken without a jump, m (stairs, kerbs).
+    pub step_height: f32,
+    /// Jump apex, m; 0 (default) = no jump. With [`crate::ThirdPerson`] its own `jump_height` counts.
+    pub jump_height: f32,
 }
 impl Walker {
     /// Walker standing at (x, z) on the ground (height comes from the [`Heightfield`]).
@@ -1338,6 +1384,8 @@ pub struct Mover {
     pub velocity: Vec2,
     /// Body radius against footprints, walkers and other movers, m.
     pub radius: f32,
+    /// Body height, m: what it fits under, and what a ray can hit.
+    pub height: f32,
     /// How fast it turns toward its velocity, rad/s.
     pub turn_speed: f32,
     /// State (read): the speed it really moved at last frame, m/s (less than `velocity` when blocked).
@@ -1380,9 +1428,9 @@ pub struct ThirdPerson {
     pub shoulder: f32,
     /// How fast the body turns toward the movement direction, rad/s.
     pub turn_speed: f32,
-    /// Jump apex above the ground, m (0 = no jump). The jump is the body's arc; the walker capsule stays on the ground.
+    /// Jump apex, m (0 = no jump). The player lands on what is below: a crate, a ledge, the next roof.
     pub jump_height: f32,
-    /// Fall acceleration of the jump, m/s².
+    /// Fall acceleration, m/s².
     pub gravity: f32,
     /// The camera swings behind the body while it moves: how fast the orbit eases toward the body's facing, 1/s
     /// (0 = never, the camera turns only by mouse / drag). It waits 0.6 s after the last look input and does not
@@ -1392,7 +1440,7 @@ pub struct ThirdPerson {
     pub action_buttons: bool,
     /// State: world yaw the body faces (radians, 0 = toward -Z). Yours to set while a free pose is pinned.
     pub facing: f32,
-    /// State: height of the feet above the ground, m (> 0 while jumping). Yours to set while a free pose is pinned.
+    /// State: height of the feet above what is below them, m (> 0 while jumping or falling). Yours to set while a free pose is pinned.
     pub altitude: f32,
     /// State (read): horizontal speed, m/s.
     pub speed: f32,
@@ -1414,6 +1462,8 @@ pub struct Pose {
     pub eye: Vec3,
     pub target: Vec3,
     pub ground: bool,
+    /// With `ground`: `eye.y` and `target.y` are world heights all the same (standing on a floor, `floor_pose`).
+    pub floor: bool,
 }
 
 // crates/we/src/snapshot.rs
@@ -1432,6 +1482,8 @@ impl PoseCatalog {
     pub fn pose(self, name: &str, eye: [f32; 3], target: [f32; 3]) -> Self;
     /// Walker standing at `at` (x, z), eye height 1.65 m, looking level toward `toward` (x, z).
     pub fn ground_pose(self, name: &str, at: [f32; 2], toward: [f32; 2]) -> Self;
+    /// Walker standing on a floor at `feet` (x, y, z), eye height 1.65 m, looking level toward `toward` (x, z).
+    pub fn floor_pose(self, name: &str, feet: [f32; 3], toward: [f32; 2]) -> Self;
     pub fn get(&self, name: &str) -> Option<&Pose>;
     pub fn names(&self) -> Vec<String>;
     /// World eye/target (ground poses resolved on the heightfield).
@@ -1696,6 +1748,21 @@ pub struct Gravity(pub Vec3);
 // impl Default for Gravity
 
 // crates/we-physics/src/lib.rs
+/// Two bodies started to touch (or one hit the terrain): sounds, damage, breaking things.
+/// `fn thud(mut hits: MessageReader<Impact>) { for h in hits.read() { if h.speed > 2.0 { .. } } }`.
+/// Sent once per contact, for pairs with at least one dynamic rigid body; deformables send none.
+#[derive(Message, Clone, Copy, Debug, PartialEq)]
+pub struct Impact {
+    /// A dynamic body.
+    pub a: Entity,
+    /// What it hit: another body, the player, a `Collider` footprint; `None` = the terrain.
+    pub b: Option<Entity>,
+    pub point: Vec3,
+    /// How fast they closed in, m/s.
+    pub speed: f32,
+}
+
+// crates/we-physics/src/lib.rs
 /// One-shot impulse (N·s) at the center of mass, applied at the next physics step and then removed:
 /// `commands.entity(ball).insert(Kick(Vec3::new(0.0, 4.0, -6.0)))`. Works on rigid and deformable bodies.
 #[derive(Component, Clone, Copy, Debug, PartialEq)]
@@ -1797,6 +1864,14 @@ pub enum Shape {
 }
 
 // crates/we-physics/src/lib.rs
+/// The collision mesh of a model, loaded from a `.wecol` file (`we-cluster build house.glb --collider`): walls with
+/// doorways, floors and stairs as they are, in one component next to the drawn mesh.
+/// `commands.spawn((ClusterMesh(assets.load("house.wecl")), SolidMesh(assets.load("house.wecol")), Transform::default()))`.
+/// The body is `Body::fixed()` unless you add another one (`Body::kinematic()` for a lift or a door).
+#[derive(Component, Clone, Debug)]
+pub struct SolidMesh(pub Handle<ColliderMesh>);
+
+// crates/we-physics/src/lib.rs
 /// Current velocity of a dynamic body (written by physics every frame; read it, don't write it — use [`Kick`]).
 #[derive(Component, Clone, Copy, Debug, Default, PartialEq)]
 pub struct Velocity {
@@ -1810,6 +1885,64 @@ pub struct Velocity {
 pub struct Wind {
     pub velocity: Vec3,
     pub gust: f32,
+}
+```
+
+### we: trigger zones and rays
+
+```rust
+// crates/we/src/sense.rs
+/// What a ray met first.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct RayHit {
+    /// A body, a `Collider` footprint, a [`Mover`], the player; `None` = the terrain.
+    pub entity: Option<Entity>,
+    pub point: Vec3,
+    /// Out of the surface.
+    pub normal: Vec3,
+    /// m from the start of the ray.
+    pub distance: f32,
+}
+
+// crates/we/src/sense.rs
+/// Rays through everything solid: shooting, picking up, "does it see me". A system parameter:
+/// `fn use_key(rays: Rays, keys: Res<ButtonInput<KeyCode>>) { if let Some(hit) = rays.look(2.5) { .. } }`.
+/// Deformables and drawn meshes without a [`Body`] are not hit; footprints are 20 m tall columns.
+#[derive(SystemParam)]
+pub struct Rays<'w, 's> { /* private fields */ }
+impl Rays {
+    /// First thing from `from` toward `dir` (any length) within `max` metres.
+    pub fn cast(&self, from: Vec3, dir: Vec3, max: f32) -> Option<RayHit>;
+    /// The same, not hitting `skip` (who shoots, what is carried).
+    pub fn cast_except(&self, skip: Option<Entity>, from: Vec3, dir: Vec3, max: f32) -> Option<RayHit>;
+    /// What the player looks at (the middle of the screen) within `max` metres of the player, in first and third
+    /// person alike. Never the player.
+    pub fn look(&self, max: f32) -> Option<RayHit>;
+}
+
+// crates/we/src/sense.rs
+/// A volume that notices who comes and goes: the player, [`Mover`]s and dynamic bodies. It blocks nobody.
+/// `commands.spawn((Zone::cuboid(2.0, 1.5, 2.0), Transform::from_xyz(4.0, 1.5, 0.0)))`, then read [`ZoneEvent`]s,
+/// or ask `zone.contains(entity)`. Turns and scales with its `Transform`; can be a child of a moving thing.
+#[derive(Component, Clone, Debug)]
+pub struct Zone { /* private fields */ }
+impl Zone {
+    /// A box by half sizes, m.
+    pub fn cuboid(x: f32, y: f32, z: f32) -> Zone;
+    pub fn ball(radius: f32) -> Zone;
+    /// Is this player, mover or body inside now?
+    pub fn contains(&self, who: Entity) -> bool;
+    pub fn inside(&self) -> &[Entity];
+}
+
+// crates/we/src/sense.rs
+/// Somebody came into a [`Zone`] or left it (also by being despawned; then `who` is gone).
+#[derive(Message, Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ZoneEvent {
+    pub zone: Entity,
+    pub who: Entity,
+    /// `true` = came in, `false` = left.
+    pub entered: bool,
 }
 ```
 
@@ -1882,6 +2015,196 @@ impl ProbeVolume {
     pub fn room(half_extents: Vec3) -> Self;
 }
 // impl Default for ProbeVolume
+```
+
+### we: interface, sound files, saves (decision 0036)
+
+```rust
+// crates/we/src/ui.rs
+/// Where on the screen; things at one anchor stack in the order they were first shown.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Anchor {
+    TopLeft,
+    Top,
+    TopRight,
+    Left,
+    Center,
+    Right,
+    BottomLeft,
+    Bottom,
+    BottomRight,
+}
+
+// crates/we/src/soundfile.rs
+/// Volumes 0..=1 for the settings menu, and preloading.
+#[derive(Resource, Clone, Debug, PartialEq)]
+pub struct Mixer {
+    pub master: f32,
+    pub music: f32,
+    /// Everything but music.
+    pub effects: f32,
+}
+impl Mixer {
+    /// Loads files ahead, so that their first play is not late.
+    pub fn preload(&mut self, paths: &[&str]);
+}
+// impl Default for Mixer
+
+// crates/we/src/ui.rs
+/// A window over the game: menu, inventory, dialogue, settings. While one is open the player does not move, keys
+/// and the mouse belong to it, and game time stands still unless [`Panel::live`].
+#[derive(Clone, Debug, PartialEq)]
+pub struct Panel { /* private fields */ }
+impl Panel {
+    pub fn new(id: &str, title: &str) -> Panel;
+    /// A paragraph under the title (`\n` = new line).
+    pub fn text(self, text: &str) -> Panel;
+    /// A button; ask `ui.clicked(id)`.
+    pub fn button(self, id: &str, label: &str) -> Panel;
+    /// A button that cannot be pressed now ("Continue" without a save).
+    pub fn button_if(self, on: bool, id: &str, label: &str) -> Panel;
+    /// A cell of the inventory grid; `count` 1 shows no number. Ask `ui.clicked(id)`.
+    pub fn slot(self, id: &str, label: &str, count: u32) -> Panel;
+    /// Picture (`web/assets/<path>`) of the slot added last.
+    pub fn icon(self, path: &str) -> Panel;
+    /// Outlines the slot added last.
+    pub fn selected(self, on: bool) -> Panel;
+    /// A slider 0..=1; read `ui.slider(id)`.
+    pub fn slider(self, id: &str, label: &str, value: f32) -> Panel;
+    /// Escape closes it, and a cross in its corner (touch screens have no Escape).
+    pub fn closable(self) -> Panel;
+    /// This key closes it too (the one that opened the inventory).
+    pub fn close_key(self, key: KeyCode) -> Panel;
+    /// Game time goes on behind the panel.
+    pub fn live(self) -> Panel;
+}
+
+// crates/we/src/saves.rs
+/// Saves of this game, kept by the browser on the player's device (natively: files in `.we/saves/`).
+///
+/// ```ignore
+/// #[derive(Serialize, Deserialize)]
+/// #[serde(crate = "we::serde")]
+/// struct Progress { level: u32, gold: u32 }
+///
+/// fn save(saves: Res<Saves>) { if let Err(e) = saves.write("auto", &Progress { level: 2, gold: 40 }) { /* tell the player */ } }
+/// fn load(saves: Res<Saves>) { let p: Option<Progress> = saves.read("auto"); }
+/// ```
+/// Room for about 5 MB in all. Adding a field later: mark it `#[serde(default)]`, or old saves no longer read.
+/// Measured runs and snapshots (`we run`, `we snapshot`) start empty and keep nothing (`?saves=1`: the real ones).
+#[derive(Resource, Debug, Default)]
+pub struct Saves { /* private fields */ }
+impl Saves {
+    /// Saves that live as long as this value (tests, automated runs).
+    pub fn in_memory() -> Saves;
+    /// Writes `value` over the slot. `Err` (WE-0716: storage full or switched off) keeps the previous save.
+    /// Slot names: letters, digits, `-` and `_`.
+    pub fn write<T: Serialize>(&self, slot: &str, value: &T) -> Result<(), WeError>;
+    /// The saved value; `None` if there is none, or it does not read as `T` (then WE-0715 is reported and the slot
+    /// stays as it is until written again).
+    pub fn read<T: DeserializeOwned>(&self, slot: &str) -> Option<T>;
+    pub fn delete(&self, slot: &str);
+    /// All slots by name.
+    pub fn list(&self) -> Vec<SaveSlot>;
+}
+
+// crates/we/src/soundfile.rs
+/// A sound from `web/assets/`, playing while its entity lives.
+///
+/// ```ignore
+/// commands.spawn(SoundFile::once("door.mp3"));                                             // once, everywhere
+/// commands.spawn((SoundFile::once("shot.mp3").from_here(40.0), Transform::from_xyz(3., 1., 0.)));  // from a place
+/// commands.spawn((SoundFile::looped("fire.mp3").volume(0.5).from_here(12.0), ChildOf(campfire)));
+/// commands.spawn(SoundFile::music("theme.mp3").volume(0.6));                               // the old music fades out
+/// ```
+/// Change `volume`, `pitch` or the `Transform` while it plays; despawn the entity to stop it. `once` despawns its
+/// entity at the end: give it one of its own, a child if it belongs to something.
+#[derive(Component, Clone, Debug, PartialEq)]
+pub struct SoundFile {
+    /// 1 = as recorded.
+    pub volume: f32,
+    /// Speed and pitch together, 1 = as recorded.
+    pub pitch: f32,
+}
+impl SoundFile {
+    /// Plays once, then its entity is despawned.
+    pub fn once(path: &str) -> SoundFile;
+    /// Plays over and over.
+    pub fn looped(path: &str) -> SoundFile;
+    /// Loops; one music at a time (a new one fades the old out and despawns it), goes on while the game is paused.
+    /// Decoded it takes about 23 MB of memory per stereo minute: prefer loops of a minute or two on phones.
+    pub fn music(path: &str) -> SoundFile;
+    /// Once, also while the game is paused: menu clicks.
+    pub fn interface(path: &str) -> SoundFile;
+    pub fn volume(self, v: f32) -> SoundFile;
+    pub fn pitch(self, p: f32) -> SoundFile;
+    /// Heard from the entity's place: from its side, full at 1 m, silent `reach` metres away.
+    pub fn from_here(self, reach: f32) -> SoundFile;
+}
+
+// crates/we/src/ui.rs
+/// The interface. Say what should be on the screen, as often as you like: only changes reach the page.
+///
+/// ```ignore
+/// fn hud(mut ui: ResMut<Ui>, me: Res<Me>) {
+///     ui.bar("health", Anchor::TopLeft, "Health", me.health);
+///     ui.label("aim", Anchor::Center, "·");
+/// }
+/// fn menu(mut ui: ResMut<Ui>) {
+///     if ui.menu_requested() {
+///         ui.open(Panel::new("pause", "Pause").closable().button("resume", "Resume").button("quit", "To the title"));
+///     }
+///     if ui.clicked("resume") { ui.close(); }
+/// }
+/// fn take(mut ui: ResMut<Ui>) {
+///     ui.action("take", KeyCode::KeyE, "Take");      // key E, a round button on touch screens
+///     if ui.pressed("take") { ui.toast("Got the key", 2.5); }
+/// }
+/// ```
+#[derive(Resource, Clone, Debug)]
+pub struct Ui { /* private fields */ }
+impl Ui {
+    /// Shows or changes a text (`\n` = new line).
+    pub fn label(&mut self, id: &str, at: Anchor, text: &str);
+    /// Shows or changes a bar filled to `value` (0..=1) under a small text.
+    pub fn bar(&mut self, id: &str, at: Anchor, text: &str, value: f32);
+    /// Colour of a bar already shown.
+    pub fn bar_color(&mut self, id: &str, color: Color);
+    /// Takes a label or bar off the screen.
+    pub fn hide(&mut self, id: &str);
+    /// A message at the top for `seconds` of real time.
+    pub fn toast(&mut self, text: &str, seconds: f32);
+    /// Opens a panel in place of the one open. Calling it again with a changed panel of the same id redraws it.
+    pub fn open(&mut self, panel: Panel);
+    /// Closes the open panel.
+    pub fn close(&mut self);
+    pub fn is_open(&self, id: &str) -> bool;
+    /// Is any panel open? (The player stands still then.)
+    pub fn any_open(&self) -> bool;
+    /// A panel button or slot was clicked this frame.
+    pub fn clicked(&self, id: &str) -> bool;
+    /// The player closed this panel (Escape, its key) this frame. Not sent for [`Ui::close`].
+    pub fn closed(&self, id: &str) -> bool;
+    /// New value of a slider moved this frame.
+    pub fn slider(&self, id: &str) -> Option<f32>;
+    /// The player wants the menu, this frame: Escape, the mouse let go, the tab hidden, the touch menu button
+    /// ([`Ui::menu_button`]). Never while a panel is open.
+    pub fn menu_requested(&self) -> bool;
+    /// Shows a menu button on touch screens (top right).
+    pub fn menu_button(&mut self, on: bool);
+    /// Declares a game action: a key, and a round button with `label` on touch screens (short: 5-6 letters fit).
+    /// Call it once or every frame; `label` may change. The first ten get a button.
+    pub fn action(&mut self, id: &str, key: KeyCode, label: &str);
+    /// Takes an action (and its button) away.
+    pub fn remove_action(&mut self, id: &str);
+    /// The action's key or button went down this frame.
+    pub fn pressed(&self, id: &str) -> bool;
+    pub fn held(&self, id: &str) -> bool;
+    /// The game's own CSS for the interface: classes `we-label`, `we-bar`, `we-toast`, `we-panel`, `we-slots`,
+    /// `we-buttons`, `we-act`; one element by `[data-id=health]`. Never build it from player input.
+    pub fn style(&mut self, css: &str);
+}
+// impl Default for Ui
 ```
 
 ### we: sound (cargo feature `audio`) (`cfg(feature = "audio")`)
@@ -2012,6 +2335,7 @@ impl ClusterTextures {
 
 ### Bevy re-exports (docs: docs.rs/bevy/0.20.1; everything else: `we::bevy::…`)
 
+- `serde`: Deserialize, Serialize
 - `bevy::light`: NotShadowCaster, NotShadowReceiver
 - app and ECS: Added, App, Bundle, Changed, ChildOf, Children, Commands, Component, DetectChanges, Entity, IntoScheduleConfigs, Local, Name, Plugin, PostStartup, MessageReader, Query, Res, ResMut, Resource, Single, Startup, Update, With, Without, default, resource_added, resource_exists
 - math: Dir3, EulerRot, Quat, Vec2, Vec3, Vec3Swizzles
@@ -2150,6 +2474,9 @@ Source of truth: `crates/we-quality/src/codes.rs` (mirrored in the CLI registry;
 | **WE-0711** | Character model has no skeleton or no animation (warning; not drawn) | `Character` needs a .glb with a skin and at least one animation whose joints sit under one root node. Build it with `we-cluster character <skinned body.gltf> --clips <animation library.glb> --keep Idle_Loop,Walk_Loop,Jog_Fwd_Loop,Jump_Loop -o web/assets/hero.glb` (a mesh without a skin or a library without the body's joint names fails there with "skeleton mismatch"). |
 | **WE-0712** | Character used without the `character` feature (warning; not drawn) | Turn the feature on in the game's Cargo.toml: `we = { path = "..", features = ["character"] }` (Bevy's glTF loader and animation graph: +0.32 MB brotli of wasm, docs/decisions/0033-character.md). Without it `ThirdPerson` still works and shows a capsule. |
 | **WE-0713** | BoneSocket bone not found (warning; not attached) | Use one of `known` (the node names of the character's .glb: for the Quaternius rig `hand_r`, `hand_l`, `lowerarm_l`, `Head`, `spine_03`, ...). `BoneSocket::new(bone).offset(Transform)` places the entity in that bone's frame; the entity must be a child of the `Character` entity or name it with `.on(character)`. |
+| **WE-0714** | SoundFile does not play (warning) | The file must be in web/assets/ (paths are relative to it, case matters) and in a format the browser decodes: mp3, m4a (aac) and wav play everywhere; ogg and opus do not play in every Safari. Convert: `ffmpeg -i in.ogg -b:a 128k out.mp3`. The game goes on without that sound. |
+| **WE-0715** | Saved game does not read (warning) | The type changed since the save was written, or the data is damaged. Give new fields `#[serde(default)]` and do not rename or retype old ones (`#[serde(alias = "old_name")]`); for a new layout use a new slot name. `Saves::read` returned None and left the slot as it is; the next `write` replaces it. |
+| **WE-0716** | Saved game not written | `detail` says why: QuotaExceededError = the site's storage is full (about 5 MB for all saves: save state, not meshes or images), SecurityError = the player switched site data off or uses a private window; slot names are letters, digits, - and _. The previous save is still there. Tell the player. |
 
 ### Physics (`we-physics`, materials and bodies)
 

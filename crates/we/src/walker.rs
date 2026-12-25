@@ -207,9 +207,16 @@ pub(crate) fn read_input(
     mut input: ResMut<WalkInput>,
     mut cursor: Query<&mut CursorOptions, With<PrimaryWindow>>,
     cfg: Res<RunConfig>,
+    ui: Res<crate::Ui>,
 ) {
     if cfg.deterministic() {
         *input = WalkInput::default();
+        return;
+    }
+    if ui.any_open() {
+        // a menu is open: the presses and drags meanwhile are not the player's
+        let t = web::read_input();
+        *input = WalkInput { touch: t[5] > 0.0, ..default() };
         return;
     }
     let k = |c: KeyCode| keys.pressed(c) as i32 as f32;

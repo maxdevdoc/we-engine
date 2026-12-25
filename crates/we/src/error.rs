@@ -21,6 +21,12 @@ pub enum WeError {
     BadQualityTuning { profile: String, detail: String },
     /// Warning: more visible [`crate::Fire`]s than the effects budget draws; the far ones have a light but no flames.
     FireBudget { fires: u32, drawn: u32, quality: String },
+    /// Warning: a [`crate::SoundFile`] did not load or decode: it stays silent.
+    SoundLoad { path: String, detail: String },
+    /// Warning: a saved game does not read as the type asked for.
+    SaveUnreadable { slot: String, detail: String },
+    /// A save was not written; the previous one is still there.
+    SaveFailed { slot: String, detail: String },
     /// Warning: a pose put the camera inside a [`crate::Collider`] footprint; the camera was moved out.
     PoseInCollider { pose: String, moved_m: f32, at: [f32; 2] },
     /// Warning: a [`crate::Character`] was asked for a clip its `.glb` does not have.
@@ -49,6 +55,9 @@ impl WeError {
             WeError::CharacterNotRigged { .. } => "WE-0711",
             WeError::CharacterFeatureOff { .. } => "WE-0712",
             WeError::UnknownBone { .. } => "WE-0713",
+            WeError::SoundLoad { .. } => "WE-0714",
+            WeError::SaveUnreadable { .. } => "WE-0715",
+            WeError::SaveFailed { .. } => "WE-0716",
         }
     }
 
@@ -67,6 +76,9 @@ impl WeError {
             WeError::CharacterNotRigged { .. } => HINT_0711,
             WeError::CharacterFeatureOff { .. } => HINT_0712,
             WeError::UnknownBone { .. } => HINT_0713,
+            WeError::SoundLoad { .. } => HINT_0714,
+            WeError::SaveUnreadable { .. } => HINT_0715,
+            WeError::SaveFailed { .. } => HINT_0716,
         }
     }
 }
@@ -88,6 +100,9 @@ impl fmt::Display for WeError {
             }
             WeError::UnknownBone { model, bone, known } => write!(f, "{} character '{model}' has no bone '{bone}' for a BoneSocket (the entity stays where it was); known: {}", self.code(), known.join(", ")),
             WeError::CharacterFeatureOff { model } => write!(f, "{} Character '{model}' spawned, but `we` was built without the `character` feature: nothing is drawn", self.code()),
+            WeError::SoundLoad { path, detail } => write!(f, "{} sound '{path}' does not play: {detail}", self.code()),
+            WeError::SaveUnreadable { slot, detail } => write!(f, "{} save '{slot}' does not read: {detail}", self.code()),
+            WeError::SaveFailed { slot, detail } => write!(f, "{} save '{slot}' not written: {detail}", self.code()),
             WeError::PoseInCollider { pose, moved_m, at } => write!(
                 f,
                 "{} pose '{pose}': the eye was inside a Collider footprint; moved {moved_m:.2} m out to ({:.1}, {:.1})",
@@ -107,6 +122,9 @@ pub(crate) const HINT_0709: &str = "Only the fires nearest the camera get flames
 pub(crate) const HINT_0710: &str = "Use one of `known` (the animation names in the .glb), or add the clip when building the model: `we-cluster character body.gltf --clips library.glb --keep Idle_Loop,Walk_Loop,<clip> -o web/assets/hero.glb`. The character keeps its other clips; a missing locomotion clip leaves it in the rest pose for that state.";
 pub(crate) const HINT_0711: &str = "`Character` needs a .glb with a skin and at least one animation whose joints sit under one root node. Build it with `we-cluster character <skinned body.gltf> --clips <animation library.glb> --keep Idle_Loop,Walk_Loop,Jog_Fwd_Loop,Jump_Loop -o web/assets/hero.glb` (a mesh without a skin or a library without the body's joint names fails there with \"skeleton mismatch\").";
 pub(crate) const HINT_0713: &str = "Use one of `known` (the node names of the character's .glb: for the Quaternius rig `hand_r`, `hand_l`, `lowerarm_l`, `Head`, `spine_03`, ...). `BoneSocket::new(bone).offset(Transform)` places the entity in that bone's frame; the entity must be a child of the `Character` entity or name it with `.on(character)`.";
+pub(crate) const HINT_0714: &str = "The file must be in web/assets/ (paths are relative to it, case matters) and in a format the browser decodes: mp3, m4a (aac) and wav play everywhere; ogg and opus do not play in every Safari. Convert: `ffmpeg -i in.ogg -b:a 128k out.mp3`. The game goes on without that sound.";
+pub(crate) const HINT_0715: &str = "The type changed since the save was written, or the data is damaged. Give new fields `#[serde(default)]` and do not rename or retype old ones (`#[serde(alias = \"old_name\")]`); for a new layout use a new slot name. `Saves::read` returned None and left the slot as it is; the next `write` replaces it.";
+pub(crate) const HINT_0716: &str = "`detail` says why: QuotaExceededError = the site's storage is full (about 5 MB for all saves: save state, not meshes or images), SecurityError = the player switched site data off or uses a private window; slot names are letters, digits, - and _. The previous save is still there. Tell the player.";
 pub(crate) const HINT_0712: &str = "Turn the feature on in the game's Cargo.toml: `we = { path = \"..\", features = [\"character\"] }` (Bevy's glTF loader and animation graph: +0.32 MB brotli of wasm, docs/decisions/0033-character.md). Without it `ThirdPerson` still works and shows a capsule.";
 pub(crate) const HINT_0708: &str = "Edit the profile with its helpers (`keep_last`, `min_fog`, `drop_knob`, `start_at`): they keep every rung degrading its knob. A hand-written `p.ladder` must lower one knob per rung, each rung below the previous value of that knob and inside `p.knobs` ranges; `detail` names the first bad rung.";
 

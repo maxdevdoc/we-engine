@@ -112,17 +112,43 @@ fn populate(mut commands: Commands, ground: Res<Heightfield>, assets: Res<AssetS
   player out of water); `Atmosphere { sky, ambient, ambient_brightness, fog_color, fog_density, volumetric_density,
   beam, fog_height: Option<y>, fog_falloff }` (resource; night defaults; `fog_height: Some(lake + 1.5)` = height fog,
   mist in hollows thinning above); `moonlight(dir, lux)`.
-- Player: `Walker` (speed, run_speed, eye_height, radius, yaw, pitch, look_sensitivity, flashlight, fov_deg;
-  `Walker::at(x,z)`, `Walker::looking(x,z,toward)`), `WalkerCamera` (its camera: add post effects there),
+- Player: `Walker` (speed, run_speed, eye_height, radius, yaw, pitch, look_sensitivity, flashlight, fov_deg,
+  step_height 0.35, jump_height 0 = no jump; `Walker::at(x,z)`, `Walker::looking(x,z,toward)`), `WalkerCamera` (its camera: add post effects there),
   `Flashlight { on, intensity, range, angle, color }` (spot light + shadow + volumetric beam), `WalkInput`
   (this frame's movement/look/run/toggle/touch). Desktop: click = pointer lock, WASD/arrows, mouse, Shift, F.
   Touch: left half = stick, right half = drag look, round F button. Native: click grabs the cursor, Esc frees.
+- Floors, stairs, bridges, lifts (docs/decisions/0035-walking-on-solids.md): the player and `Mover`s walk on the terrain and on
+  every solid body: `Body::fixed()` on a `Mesh3d` (a mesh with a doorway keeps it open), `Body::kinematic()` (moved by your
+  `Transform`: lifts carry, doors push), and models: `we-cluster build house.glb -o house.wecl --collider` ->
+  `(ClusterMesh(assets.load("house.wecl")), SolidMesh(assets.load("house.wecol")), Transform::default())`. Steps up to
+  `step_height`, slopes up to 50 degrees; dynamic crates carry too. Start upstairs: a `Transform` with that y (y = 0 means "on the
+  terrain"). State: `Footing { grounded, floor: Option<Entity>, vertical_speed, altitude }` (`we::Footing`) on the same entity.
+  `Collider` footprints stay columns without a top (trees, rocks). Nothing below a terrain is walkable. Pose upstairs:
+  `PoseCatalog::floor_pose(name, [x, y, z], [toward_x, toward_z])`.
+- Zones, rays, impacts: `(Zone::cuboid(hx, hy, hz) | Zone::ball(r), Transform)` + `MessageReader<ZoneEvent>` `{ zone, who, entered }`
+  (player, movers, dynamic bodies), or `zone.contains(e)`. System parameter `Rays`: `rays.look(2.5)` = what the player looks at
+  within 2.5 m of them, `rays.cast(from, dir, max)`, `rays.cast_except(Some(me), ..)` -> `Option<RayHit { entity, point, normal,
+  distance }>` (entity `None` = terrain; only things with a `Body`, `SolidMesh`, `Collider`, `Mover`). `MessageReader<Impact>`
+  `{ a, b, point, speed }` = a dynamic body hit something (once per contact, m/s).
+- Interface (docs/decisions/0036-interface-sound-saves.md), `ResMut<Ui>`, call as often as you like: `ui.label(id, Anchor::TopLeft, "text")`,
+  `ui.bar(id, anchor, "Health", 0..1)` + `bar_color`, `ui.hide(id)`, `ui.toast("Saved", 2.0)`; `ui.open(Panel::new("bag", "Bag").text(..)
+  .slot(id, label, count).icon("key.png").selected(true).slider(id, label, v).button(id, label).button_if(on, id, label).closable()
+  .close_key(KeyCode::KeyI))` (stops game time and the player; `.live()` = time goes on), `ui.close()`, `ui.clicked(id)`,
+  `ui.slider(id) -> Option<f32>`, `ui.closed(panel)`, `ui.any_open()`; `ui.menu_requested()` = Escape / touch button (`ui.menu_button(true)`) /
+  hidden tab; `ui.action("take", KeyCode::KeyE, "Take")` = key + round touch button -> `ui.pressed("take")`, `ui.held(..)`; `ui.style(css)`.
+  Any language. Not in snapshots, not drawn natively; in `we run` panels stay shut without `?ui=1`.
+- Sound files (no cargo feature; mp3, m4a, wav in web/assets/): `commands.spawn(SoundFile::once("door.mp3"))` (despawns itself: give it its own
+  entity), `::looped`, `::music` (one at a time, crossfade, plays through a pause), `::interface`; `.volume(v)`, `.pitch(p)`, `.from_here(reach_m)` + `Transform`
+  = positional; despawn = stop. `ResMut<Mixer> { master, music, effects }`, `mixer.preload(&["shot.mp3"])`. Missing file: WE-0714.
+- Saves: `Res<Saves>`: `saves.write("auto", &value)? / .read::<T>("auto") -> Option<T> / .delete / .list()`, `T` = `#[derive(Serialize,
+  Deserialize)] #[serde(crate = "we::serde")]`; localStorage, ~5 MB; new fields need `#[serde(default)]`. WE-0715, WE-0716.
+  Runs and snapshots use memory (`?saves=1` = the real ones). Demo of all of this: `spikes/mechanics`.
 - Third person (docs/decisions/0033-character.md): `commands.spawn((Walker::at(x, z), ThirdPerson::default()))` = the same
   walker seen from an orbit camera behind it (controls unchanged; Space / touch button = jump); the body is a grey
   capsule until you add `Character::new("hero.glb")` to the same entity (cargo feature `character` of `we`).
   `ThirdPerson { distance, min_distance, height, shoulder, turn_speed, jump_height, gravity, .. }`; state to read:
   `facing`, `altitude`, `speed`, `camera_distance`. The camera is pulled in so it stays above the terrain, outside
-  `Collider` footprints and in front of fixed `Body` walls. The jump is the body's arc (footprints are not jumped over).
+  `Collider` footprints and in front of fixed `Body` walls. The jump lands on what is below: a crate, a ledge.
   Poses: `ground_pose` = the player stands there, camera behind (the gameplay view); `pose(eye, target)` = that exact
   camera, the body stays where it stood. While a free pose is pinned (`?pose=`, snapshots) `facing`, `altitude` and
   the `Character` state are yours (set them per pose to show a state).
@@ -151,7 +177,7 @@ fn populate(mut commands: Commands, ground: Res<Heightfield>, assets: Res<AssetS
   `.and_hold()` keeps the last frame (death). **Hit test**: `sweep_hits(hilt, tip, blade_radius, enemy_centre, enemy_radius)`
   (segment against sphere; hilt/tip from the prop's `GlobalTransform`). **NPCs**: `Mover::new(radius)` next to a
   `Character`: set `mover.velocity` (x, z m/s) or `mover.go_to(from, target, speed, stop_distance)`; it walks the
-  heightfield inside the `WalkArea` (margin, `min_ground` shore), keeps out of `Collider`s, walkers and other movers, turns to face its way and feeds `Character::speed`.
+  terrain and solid floors inside the `WalkArea` (margin, `min_ground` shore), keeps out of `Collider`s, walkers and other movers, turns to face its way and feeds `Character::speed`.
   Do not put a `Collider` on a moving entity (its physics footprint stays where it was spawned). Another rig (a
   spider) goes through the same tool with its own file as mesh and clip library: `we-cluster character Spider.glb
   --clips Spider.glb -o web/assets/spider.glb`, then `Character::new("spider.glb").clips("Spider_Idle", "Spider_Walk",
@@ -213,7 +239,7 @@ fn populate(mut commands: Commands, ground: Res<Heightfield>, assets: Res<AssetS
   `Fire { shadows: false, ..Fire::campfire() }` for the second and third fire. Demo: `spikes/weather` (`?weather=rain|snow|fog`).
 - Own components/resources: `#[derive(Component)]`, `#[derive(Resource)]` work (the template's Cargo.toml lists
   `bevy` without features for the derive paths; keep that line). `DetectChanges` (`is_added()`, `is_changed()`) is in the prelude.
-- Sound (cargo feature `audio` of `we`): `Res<Sounds>` -> `sounds.ambient(SoundKind::Wind, 0.3)`, `.at(kind, pos, vol)`
+- Synthesized sound (cargo feature `audio` of `we`): `Res<Sounds>` -> `sounds.ambient(SoundKind::Wind, 0.3)`, `.at(kind, pos, vol)`
   (3D, walker camera listens), `.once(SoundKind::Click, vol)`; kinds Wind, Crickets, Rain, Step, Click are
   synthesized (no files, no codec). Footsteps and the flashlight click play automatically. Audio starts after
   the first tap/click (browser rule).
@@ -224,7 +250,7 @@ fn populate(mut commands: Commands, ground: Res<Heightfield>, assets: Res<AssetS
   `Body::dynamic()` = rigid (Rapier) or deformable (own XPBD lattice; when stiffness < 1 or plasticity > 0);
   `Body::rigid()` / `::soft()` force it; `Body::cloth().pinned(Pin::Left)` (Plane3d with subdivisions, ≤ 4096 verts);
   `Body::fixed()`, `Body::kinematic()` (moved by your Transform); builders `.mass(kg)` (hollow things), `.cells(n)`,
-  `.fast()` (CCD), `.velocity(v)`, `.spin(w)`, `.gravity(2.0)` (falls at 2 g; everything else accelerates at `Gravity`, 9.81 m/s²). Shape from the mesh (box / ball / convex hull / trimesh if fixed) or
+  `.fast()` (CCD), `.velocity(v)`, `.spin(w)`, `.gravity(2.0)` (falls at 2 g; everything else accelerates at `Gravity`, 9.81 m/s²). Shape from the mesh (box / ball / convex hull / trimesh if fixed and not convex) or
   `Shape::{Ball, Box, Capsule, Cylinder}`. `Kick(Vec3)` = one-shot impulse; `Velocity` (read); resources
   `Gravity(Vec3)`, `Wind { velocity, gust }` (cloth). Terrain heightfield and `Collider` footprints collide
   automatically; the walker pushes bodies. Errors WE-09xx. Physics is the `we` default feature `physics` (~0.42 MB br of
@@ -444,7 +470,7 @@ fn enemies(
 `pipelined=0` (web default 1: render world of frame n runs before the main world of n+1, docs/decisions/0021) ·
 `gpuevery=N` GPU timestamps every N-th frame (iPhone profiles 8: timed frames are not overlapped by iOS Safari) ·
 `gputime=0` no GPU timer · `govfeed=last` pre-ADR-0024 governor feed (A/B) · `taav=0|1|2|3` TAA resolve full/lean/lean+Catmull-Rom/copy (iPhone profiles: lean) ·
-`simt=S` simulated seconds before a snapshot · `physlevel=N` pin the physics rung · `physgov=0` physics governor off.
+`ui=1` panels may open in a measured run · `sound=1` sound files are heard in it · `saves=1` real saves in it · `simt=S` simulated seconds before a snapshot · `physlevel=N` pin the physics rung · `physgov=0` physics governor off.
 Native snapshot: `cargo run -- --pose cabin --out shots/cabin.png`. Native offline video (fixed 1/fps step, every
 frame piped to ffmpeg H.264, then exit): `cargo run -- --video out.mp4 --fps 30 --secs 20 --w 1920 --h 1080 [--stills 90,300]`
 (`WE_FFMPEG`, `WE_VIDEO_CRF` default 20).
@@ -456,6 +482,7 @@ frame piped to ffmpeg H.264, then exit): `cargo run -- --video out.mp4 --fps 30 
 - `we-cluster build in.glb -o out.wecl [--foliage 'leaf*'] [--no-impostor]` — your glTF -> cluster LOD DAG.
   Foliage (leaf cards) gets an alpha-tested path and far impostors (atlas `.wetex` + `.ktx2` next to the .wecl, keep
   them together; older files with PNG atlases: `we-cluster atlas file.wecl` converts them).
+  `--collider` also writes `out.wecol` for `SolidMesh` (2 cm, `--collider-error`; leaves named by `--foliage` are left out).
   Grass: `--grass 'blade*'` (names of the blade meshes/materials; glTF `extras.we_foliage: false` would override it).
   Without it thin blades are simplified as solid geometry and vanish by ~9 m (a 600-blade patch drops to 37
   triangles); with it far levels keep fewer, wider single-triangle blades with the same total area (same patch:

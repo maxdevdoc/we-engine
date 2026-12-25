@@ -110,6 +110,15 @@ measure one view, `--query 'gov=0'` to see the cost without the governor, `--que
   body, `PhysMaterial { drag: 3.0, .. }` = a feather or a parachute (terminal speed = g / drag).
   Push a body: `commands.entity(e).insert(Kick(Vec3::new(0.0, 3.0, -5.0)))`; read `Velocity`. `Gravity`, `Wind`
   are resources. Deformables collide as their lattice (a box around the mesh); deformable-vs-deformable is not simulated.
+- **Buildings**: export the house as one .glb with real walls, floors, stairs (steps up to 0.35 m) and door openings
+  (≥ 0.9 m wide, ≥ 1.9 m high), build it with `--collider`, spawn `ClusterMesh` + `SolidMesh` together. Simple parts: `Mesh3d` +
+  `Body::fixed()`. A lift or a door is `Body::kinematic()` whose `Transform` you move; a door can be a child of its hinge. Check with a
+  `floor_pose` on every floor and by walking there. Do not put `Collider` rectangles where somebody should walk above or below.
+- **Interaction**: declare `ui.action("use", KeyCode::KeyE, "Use")`, ask `rays.look(2.5)`, show a hint label while the entity is one of
+  yours, act on `ui.pressed("use")`. Rooms, checkpoints, traps: a `Zone` with a component of your own, react to `ZoneEvent`.
+- **Menus and pause**: open a `Panel` on `ui.menu_requested()`; a title screen is a panel opened at Startup. Systems keep running while
+  time stands still: use `time.delta_secs()` (0 then) for everything that moves. Save at events (checkpoint, menu), not on exit: a
+  closed tab gives no last frame. Every message to the player goes through `Ui`; `#hud` is the engine's debug overlay.
 - **Look**: `Atmosphere` (resource) for sky/ambient/fog/beam; `moonlight(dir, lux)`; `Flashlight` fields on the
   flashlight entity (query `&mut Flashlight`); camera effects on the `WalkerCamera` entity
   (`Single<Entity, With<WalkerCamera>>`, then `commands.entity(e).insert(...)` with anything from `we::bevy`).
