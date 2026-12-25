@@ -1,9 +1,10 @@
 # CI (goal C1: wasm and native build on every commit; C9: examples are tests, llms-full.txt fresh).
-# Three parallel jobs:
+# Four parallel jobs:
 #   tools   (Linux)  non-GPU crate tests, `we docs --check`, cargo deny
 #   web     (Linux)  release wasm of examples/walker-template through `we build web --release --opt`
 #                    (wasm-bindgen + wasm-opt + brotli; core over 6 MB brotli fails with WE-0800)
 #   native  (macOS)  `cargo check --workspace --all-targets`, Bevy crate tests, doc examples compile
+#   windows (Windows) the CLI: tests, `we new`, `we run --device win-chrome` with a stub page (no GPU, no engine build)
 # Native Bevy runs on macOS: the workspace Bevy feature set has no `x11`/`wayland`, so winit does not build
 # for Linux (and the native target of the engine is the Mac anyway).
 # Locally this machine builds through a crate mirror script; CI uses crates.io directly, always `--locked`.
@@ -126,3 +127,38 @@ jobs:
         run: cargo test --locked -p we -p we-doc-examples -p we-quality -p we-physics -p we-light -p we-probes -p we-compat -p we-clusters-bevy
       - name: cargo check --workspace --all-targets (native)
         run: cargo check --locked --workspace --all-targets
+
+  windows:
+    name: windows (CLI, we new, Chrome launch)
+    runs-on: windows-latest
+    timeout-minutes: 25
+    steps:
+      - name: Git as Git for Windows sets it up
+        run: git config --global core.autocrlf true
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: ${{ env.RUST_TOOLCHAIN }}
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: windows
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - name: Text files are checked out with LF (.gitattributes)
+        run: '! git ls-files --eol | grep "w/crlf"'
+      - name: Tests (CLI, snapshots)
+        run: cargo test --locked -p we-cli -p we-snapshot
+      - name: we new writes a project cargo and sh can read
+        run: |
+          cargo build --locked -p we-cli --bin we
+          target/debug/we new demo-game --dir "$RUNNER_TEMP" --json
+          cd "$RUNNER_TEMP/demo-game"
+          ! grep -rn '\\' Cargo.toml .cargo/config.toml tools/gen-assets.sh | grep -v '\\$'
+          cargo metadata --format-version 1 --no-deps | jq -r '.target_directory'
+          sh -n tools/gen-assets.sh
+      - name: we run opens Chrome, gets the page's report and closes the window
+        run: |
+          mkdir -p stub && cp tools/ci/stub-page.html stub/index.html
+          target/debug/we devices --json
+          target/debug/we run --device win-chrome --port 4410 --dist stub --timeout 60 --json | tee run.json
+          jq -e '.ok and .tabs_closed == 1' run.json
+          sleep 2; ! tasklist | grep -i chrome.exe

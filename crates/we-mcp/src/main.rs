@@ -26,7 +26,7 @@ fn tools() -> Value {
             "name": "we_run",
             "description": "Open the built page on a real device, wait for its final report and return frame p50/p95/max ms, first/steady frame, load time, errors (WE codes with hints) and the stage timeline. Starts a dev server if none is running. iphone needs https (dev CA) and a paired, unlocked phone; use dry_run to only get the launch command.",
             "inputSchema": { "type": "object", "required": ["device"], "properties": {
-                "device": { "type": "string", "description": "mac-chrome | mac-safari | iphone | iphone:<udid|name> (see we_devices)" },
+                "device": { "type": "string", "description": "mac-chrome | mac-safari | win-chrome (on Windows) | iphone | iphone:<udid|name> (see we_devices)" },
                 "query": { "type": "string", "description": "extra URL query for the page, e.g. 'scene=forest&q=low'" },
                 "timeout": { "type": "integer", "description": "seconds to wait for the final report (default 60, iphone 120)" },
                 "port": { "type": "integer", "description": "dev server port (default first free in 4350-4359)" },
@@ -39,7 +39,7 @@ fn tools() -> Value {
             "name": "we_snapshot",
             "description": "Capture deterministic frames at named camera poses on a device (web page `?pose=&snapshot=1`, or the native binary) and diff each against reference PNGs with LDR-FLIP + PSNR. Returns per-pose flip_mean/p95/max, psnr_db, pixels_changed, heatmap path, ok, and WE-06xx codes with hints on failure. update_ref=true blesses the captures as new references.",
             "inputSchema": { "type": "object", "required": ["device"], "properties": {
-                "device": { "type": "string", "description": "mac-chrome | mac-safari | iphone | native" },
+                "device": { "type": "string", "description": "mac-chrome | mac-safari | win-chrome (on Windows) | iphone | native" },
                 "poses": { "type": "string", "description": "comma-separated pose names (default start,cabin,forest)" },
                 "ref": { "type": "string", "description": "reference dir (default spikes/bevy-web/ref)" },
                 "max_mean": { "type": "number", "description": "fail when FLIP mean exceeds this (default 0.001 = same GPU/backend)" },

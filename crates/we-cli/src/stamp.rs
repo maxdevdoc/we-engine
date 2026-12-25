@@ -39,7 +39,7 @@ pub fn engine_dir(root: &Path, web_dir: &Path) -> Option<PathBuf> {
                 let p = rest.split('"').nth(1)?;
                 let we = pkg.join(p);
                 if let Some(e) = we.parent().and_then(|c| c.parent()) {
-                    return Some(e.canonicalize().unwrap_or_else(|_| e.to_path_buf()));
+                    return Some(crate::util::canonical(e));
                 }
             }
         }

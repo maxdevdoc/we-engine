@@ -7,7 +7,8 @@ use we_quality::DeviceProfile;
 
 /// Device profile the quality governor and budgets target (`crates/we-quality/profiles/*.ron`).
 /// `Auto`: `?profile=<id>` if given; else on an iPhone the profile for its screen ([`Profile::iphone_for_screen`]:
-/// Safari's user agent names no model), `iphone-15` on an iPad, `android-mid` on Android, `mac-m1` otherwise.
+/// Safari's user agent names no model), `iphone-15` on an iPad, `android-mid` on Android, `desktop-mid` on Windows and
+/// Linux PCs, `mac-m1` otherwise.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub enum Profile {
     #[default]
@@ -48,6 +49,8 @@ impl Profile {
             Profile::IPhone15
         } else if ua.contains("Android") {
             Profile::AndroidMid
+        } else if ["Windows", "Linux", "CrOS"].iter().any(|os| ua.contains(os)) {
+            Profile::DesktopMid
         } else {
             Profile::MacM1
         }
@@ -233,6 +236,9 @@ mod tests {
         assert_eq!(Profile::detect("", "Mozilla (iPad)", s(414.0, 896.0, 2.0)).id(), "iphone-15");
         assert_eq!(Profile::detect("", "Mozilla (Macintosh)", s(414.0, 896.0, 2.0)).id(), "mac-m1");
         assert_eq!(Screen::from_page(&[]), None);
+        assert_eq!(Profile::detect("", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/158", None).id(), "desktop-mid");
+        assert_eq!(Profile::detect("", "Mozilla/5.0 (X11; Linux x86_64) Chrome/158", None).id(), "desktop-mid");
+        assert_eq!(Profile::detect("", "Mozilla/5.0 (Linux; Android 16; Pixel 9) Chrome/158 Mobile", None).id(), "android-mid");
         assert_eq!(Profile::detect("", "Mozilla (Macintosh)", None).id(), "mac-m1");
         assert_eq!(Profile::detect("?profile=iphone-11", "iPhone", None).id(), "iphone-11");
         assert!(Profile::Custom("nope".into()).load().is_err());

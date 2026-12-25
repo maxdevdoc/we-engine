@@ -176,6 +176,13 @@ pub const STEP_HOLD_S: f64 = 60.0;
 const FRAME_WINDOW: usize = 120;
 const FRAME_MIN: usize = 60;
 
+/// The browser is holding frames back, the scene is not slow: a covered or background window gets about 1 frame/s
+/// (Windows Chrome, `visibilityState` still says `visible`) while the GPU is idle in between. Lowering quality on
+/// such frames buys nothing, and the GPU, clocked down, reports long times for them.
+pub fn throttled(interval_ms: f32, gpu_ms: Option<f32>) -> bool {
+    interval_ms >= 500.0 && gpu_ms.is_some_and(|g| g < interval_ms * 0.25)
+}
+
 #[derive(Debug, Clone)]
 pub struct Governor {
     profile: DeviceProfile,

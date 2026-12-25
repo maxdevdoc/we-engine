@@ -46,6 +46,7 @@ fn log(m: &str) {
 fn human_device(d: &str) -> String {
     match d {
         "mac-chrome" => "Mac Chrome".into(),
+        "win-chrome" => "Windows Chrome".into(),
         "mac-safari" => "Mac Safari".into(),
         d if d.starts_with("iphone") => "iPhone".into(),
         d => d.into(),
@@ -233,7 +234,7 @@ pub fn profile_report(o: &ProfOpts) -> WeResult<Value> {
         if o.from_run.is_some() {
             return Err(WeError::new("WE-0400", "--emulate measures the profile's start knobs; --run takes a device run: pick one"));
         }
-        (Plan::emulated(&prof), o.device.clone().unwrap_or_else(|| "mac-chrome".into()))
+        (Plan::emulated(&prof), o.device.clone().unwrap_or_else(|| crate::run::default_browser().into()))
     } else {
         let (summary, fin) = match &o.from_run {
             Some(r) => {
@@ -255,7 +256,7 @@ pub fn profile_report(o: &ProfOpts) -> WeResult<Value> {
             None => {
                 let dev = match (&o.device, prof.id.as_str()) {
                     (Some(d), _) => d.clone(),
-                    (None, "mac-m1" | "desktop-mid") => "mac-chrome".into(),
+                    (None, "mac-m1" | "desktop-mid") => crate::run::default_browser().into(),
                     (None, p) => {
                         return Err(WeError::new(
                             "WE-0400",

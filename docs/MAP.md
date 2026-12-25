@@ -38,8 +38,8 @@ the repository is ~500k tokens of Rust and ~150k tokens of docs.
 
 | crate | what it is | lines of Rust |
 |---|---|---|
-| `we` | # we — 3D games for the web (WebGPU PWA) written by agents | 6103 |
-| `we-cli` | `we`: build, serve and run the engine on real targets; every result is JSON, every failure a `WE-xxxx` code | 6715 |
+| `we` | # we — 3D games for the web (WebGPU PWA) written by agents | 6109 |
+| `we-cli` | `we`: build, serve and run the engine on real targets; every result is JSON, every failure a `WE-xxxx` code | 6866 |
 | `we-cluster` | `we-cluster`: offline cluster LOD DAG builder ("Nanite-lite" for WebGPU without 64-bit atomics) | 8292 |
 | `we-clusters-bevy` | `we-clusters-bevy`: GPU cluster LOD ("Nanite-lite") runtime for Bevy 0.20 on WebGPU. | 5868 |
 | `we-compat` | Browser compatibility layer of `we`. | 1330 |
@@ -48,7 +48,7 @@ the repository is ~500k tokens of Rust and ~150k tokens of docs.
 | `we-mcp` | we-mcp: MCP server over stdio (newline-delimited JSON-RPC 2.0). Hand-written: initialize, ping, | 358 |
 | `we-physics` | # we-physics — materials and physics for agent-written games | 2586 |
 | `we-probes` | `we-probes`: a memoized lighting cache for WebGPU (no hardware ray tracing) and the reflective surfaces that | 2307 |
-| `we-quality` | `we-quality` — engine layer L3: device profiles, budgets, GPU timing, the quality governor and the | 5761 |
+| `we-quality` | `we-quality` — engine layer L3: device profiles, budgets, GPU timing, the quality governor and the | 5780 |
 | `we-snapshot` | `we-snapshot`: frame snapshots and perceptual comparison for the `we` engine. | 746 |
 
 ## Files of 150 lines and more
@@ -68,25 +68,26 @@ Open a file from this list at the part you need (`grep -n 'fn name'`, then read 
 | `src/lib.rs` | 409 | # we — 3D games for the web (WebGPU PWA) written by agents |
 | `src/walker.rs` | 380 | First-person walker: desktop WASD + mouse look (pointer lock on click), Shift run, F flashlight; |
 | `src/sound.rs` | 287 | Sound (feature `audio`): procedural sounds on Bevy audio (rodio → cpal → WebAudio on the web), so a game |
-| `src/config.rs` | 241 | Run configuration: page URL query (web) or `--k v` args / `WE_QUERY` (native), device profile choice. |
+| `src/config.rs` | 247 | Run configuration: page URL query (web) or `--k v` args / `WE_QUERY` (native), device profile choice. |
 | `src/weather.rs` | 158 | Weather and fire: the [`Weather`] resource (`Clear / Fog / Rain / Snow`, intensity, wind) and the [`Fire`] |
 
-### we-cli (+3 smaller files)
+### we-cli (+2 smaller files)
 
 | file | lines | what |
 |---|---|---|
-| `src/run.rs` | 1208 | `we devices`, `we run`, `we report`: open the page on a real target, correlate reports by run nonce, |
-| `src/serve.rs` | 859 | `we serve`: tiny HTTP/1.1 dev server (std::net, thread per connection, keep-alive), optional TLS (rustls+ring). |
-| `src/build.rs` | 672 | `we build web`: cargo (wasm32) -> wasm-bindgen -> [wasm-opt] -> copy web shell -> brotli (+gzip) -> dist/. |
+| `src/run.rs` | 1295 | `we devices`, `we run`, `we report`: open the page on a real target, correlate reports by run nonce, |
+| `src/serve.rs` | 874 | `we serve`: tiny HTTP/1.1 dev server (std::net, thread per connection, keep-alive), optional TLS (rustls+ring). |
+| `src/build.rs` | 674 | `we build web`: cargo (wasm32) -> wasm-bindgen -> [wasm-opt] -> copy web shell -> brotli (+gzip) -> dist/. |
 | `src/errors.rs` | 589 | Error registry: every failure the agent sees carries a stable `WE-xxxx` code, a message and a fix hint. |
 | `src/docs.rs` | 554 | `we docs [--check]`: generates `llms-full.txt` (goal C9: one file a model reads whole, <= 60k tokens) from |
-| `src/profile_report.rs` | 549 | `we report --profile <id> [--emulate / --device <dev> / --run <id>] [--poses a,b] [--skip-flip] [--skip-ms]`: |
+| `src/profile_report.rs` | 550 | `we report --profile <id> [--emulate / --device <dev> / --run <id>] [--poses a,b] [--skip-flip] [--skip-ms]`: |
 | `src/cert.rs` | 430 | Dev TLS leaf for `we serve --https`: make sure the leaf certificate covers every address a phone may use |
 | `src/snapshot.rs` | 411 | `we snapshot --device <mac-chrome/mac-safari/iphone/native> --poses start,cabin,forest [--ref dir] |
-| `src/new.rs` | 375 | `we new <name> [--template walker] [--dir <parent>] [--engine <checkout>] [--force]`: scaffolds a game crate |
+| `src/new.rs` | 376 | `we new <name> [--template walker] [--dir <parent>] [--engine <checkout>] [--force]`: scaffolds a game crate |
 | `src/lib.rs` | 322 | `we`: build, serve and run the engine on real targets; every result is JSON, every failure a `WE-xxxx` code |
 | `src/stream.rs` | 248 | `we build` streaming pass (ADR 0025): after the web shell and assets are copied to dist and before brotli, |
 | `src/stamp.rs` | 204 | Engine source stamp: which engine sources a wasm was compiled from. |
+| `src/util.rs` | 150 |  |
 
 ### we-cluster (+5 smaller files)
 
@@ -184,10 +185,10 @@ Open a file from this list at the part you need (`grep -n 'fn name'`, then read 
 | file | lines | what |
 |---|---|---|
 | `src/profile_report.rs` | 859 | Profile report ("quality compiler report"): what the engine substitutes on a device profile compared with |
-| `src/governor.rs` | 746 | Quality governor: keeps p95 GPU frame time under the profile budget by walking the profile's degrade ladder. |
+| `src/governor.rs` | 753 | Quality governor: keeps p95 GPU frame time under the profile budget by walking the profile's degrade ladder. |
 | `src/profile.rs` | 718 | Device profiles: budgets, knob ranges and the degrade ladder, as RON data files in `profiles/`. |
-| `src/plugin.rs` | 590 | Bevy runtime of the quality layer: GPU timing → rolling stats → governor → knobs applied to the scene. |
-| `tests/governor_sim.rs` | 532 | Governor against a simulated GPU: ms = (base + k·pixels·msaa + m·triangles + shadows + fog·pixels) · load |
+| `src/plugin.rs` | 593 | Bevy runtime of the quality layer: GPU timing → rolling stats → governor → knobs applied to the scene. |
+| `tests/governor_sim.rs` | 541 | Governor against a simulated GPU: ms = (base + k·pixels·msaa + m·triangles + shadows + fog·pixels) · load |
 | `src/upscale.rs` | 513 | Temporal upscaling (`upscale: taa` knob): the [`ScaledCamera`](crate::plugin::ScaledCamera) renders at the |
 | `src/budget.rs` | 463 | Budget check: run report + dist sizes vs a device profile -> pass/fail per budget with `WE-05xx` codes. |
 | `src/gpu_timing.rs` | 452 | Whole-frame GPU time from timestamp queries, without blocking (works on WebGPU, Metal, Vulkan, DX12). |

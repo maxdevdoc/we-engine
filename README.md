@@ -27,6 +27,11 @@ we build web --json                          # iteration build -> dist/
 we run --device mac-chrome --port 4410 --json   # runs it in the browser, returns frame times
 ```
 
+**Windows:** Rust with the MSVC toolchain (Visual Studio Build Tools) and [Git for Windows](https://gitforwindows.org);
+run the `.sh` scripts in Git Bash and use `--device win-chrome` (it opens its own Chrome window with a separate
+profile and closes it after the run). A Python script needs a real Python: the `python3` that Windows ships only opens
+the Microsoft Store.
+
 Everything else is in [`llms.txt`](llms.txt) and [`docs/agent-guide.md`](docs/agent-guide.md).
 
 ## Repository layout

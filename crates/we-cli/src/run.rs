@@ -16,6 +16,7 @@ use std::time::{Duration, Instant};
 pub enum Device {
     MacChrome,
     MacSafari,
+    WinChrome,
     Iphone {
         identifier: String,
         udid: String,
@@ -30,6 +31,7 @@ impl Device {
         match self {
             Device::MacChrome => "mac-chrome".into(),
             Device::MacSafari => "mac-safari".into(),
+            Device::WinChrome => "win-chrome".into(),
             Device::Iphone { udid, .. } => format!("iphone:{udid}"),
         }
     }
@@ -37,6 +39,26 @@ impl Device {
         matches!(self, Device::Iphone { .. })
     }
 }
+
+/// The Chrome of this machine as a device name (default of commands that take an optional `--device`).
+pub fn default_browser() -> &'static str {
+    if cfg!(windows) { "win-chrome" } else { "mac-chrome" }
+}
+
+/// chrome.exe: `WE_CHROME`, else the usual install folders (all users, then this user).
+fn win_chrome_exe() -> Option<PathBuf> {
+    if let Some(p) = std::env::var_os("WE_CHROME").filter(|p| !p.is_empty()) {
+        return Some(PathBuf::from(p));
+    }
+    ["ProgramFiles", "ProgramFiles(x86)", "LocalAppData"]
+        .iter()
+        .filter_map(std::env::var_os)
+        .map(|d| PathBuf::from(d).join("Google/Chrome/Application/chrome.exe"))
+        .find(|p| p.is_file())
+}
+
+/// The Chrome started by this process for `win-chrome` (see [`launch`] and [`close_tabs`]).
+static WIN_CHROME: std::sync::Mutex<Option<std::process::Child>> = std::sync::Mutex::new(None);
 
 /// Raw `xcrun devicectl list devices` (JSON output) -> iOS devices.
 pub fn ios_devices() -> WeResult<Vec<Value>> {
@@ -85,6 +107,15 @@ pub fn ios_devices() -> WeResult<Vec<Value>> {
 
 pub fn devices_json(root: &Path) -> Value {
     let app = |p: &str| Path::new(p).is_dir();
+    if cfg!(windows) {
+        let exe = win_chrome_exe();
+        return json!({
+            "devices": [{ "name": "win-chrome", "kind": "windows-browser", "app": "Google Chrome", "available": exe.is_some(), "path": exe }],
+            "lan_ip": lan_ip().map(|i| i.to_string()),
+            "servers": serve::live_servers(root).iter().map(|s| s.to_json()).collect::<Vec<_>>(),
+            "errors": [],
+        });
+    }
     let mut list = vec![
         json!({ "name": "mac-chrome", "kind": "mac-browser", "app": "Google Chrome", "available": app("/Applications/Google Chrome.app") }),
         json!({ "name": "mac-safari", "kind": "mac-browser", "app": "Safari", "available": app("/Applications/Safari.app") }),
@@ -108,7 +139,13 @@ const DEVICE_WAIT_S: u64 = 45;
 
 pub fn resolve_device(name: &str) -> WeResult<Device> {
     match name {
-        "mac-chrome" | "chrome" => Ok(Device::MacChrome),
+        "chrome" => resolve_device(default_browser()),
+        "win-chrome" if cfg!(windows) => match win_chrome_exe() {
+            Some(_) => Ok(Device::WinChrome),
+            None => Err(WeError::new("WE-0303", "chrome.exe not found in Program Files or LocalAppData (set WE_CHROME to its path)")),
+        },
+        "mac-chrome" | "mac-safari" | "safari" if cfg!(windows) => Err(WeError::new("WE-0300", format!("'{name}' needs a Mac; on Windows use win-chrome"))),
+        "mac-chrome" => Ok(Device::MacChrome),
         "mac-safari" | "safari" => Ok(Device::MacSafari),
         n if n == "iphone" || n.starts_with("iphone:") => {
             let want = n.strip_prefix("iphone:").unwrap_or("").to_lowercase();
@@ -341,6 +378,22 @@ pub fn launch_cmd(dev: &Device, url: &str) -> Vec<String> {
             None => vec!["open".into(), "-a".into(), "Google Chrome".into(), url],
         },
         Device::MacSafari => vec!["open".into(), "-a".into(), "Safari".into(), url],
+        // Its own profile and process: `close_tabs` can end it without touching the user's Chrome, and a covered
+        // window keeps its frame rate (Chrome gives a covered window about 1 frame/s, too few to finish loading).
+        Device::WinChrome => {
+            let profile = std::env::var("WE_CHROME_PROFILE").ok().filter(|d| !d.is_empty()).map(PathBuf::from).unwrap_or_else(|| std::env::temp_dir().join("we-chrome-profile"));
+            vec![
+                win_chrome_exe().unwrap_or_else(|| "chrome.exe".into()).display().to_string(),
+                format!("--user-data-dir={}", profile.display()),
+                "--no-first-run".into(),
+                "--no-default-browser-check".into(),
+                "--disable-backgrounding-occluded-windows".into(),
+                "--disable-renderer-backgrounding".into(),
+                "--disable-background-timer-throttling".into(),
+                "--new-window".into(),
+                url,
+            ]
+        }
         Device::Iphone { identifier, .. } => vec![
             "xcrun".into(),
             "devicectl".into(),
@@ -371,6 +424,7 @@ pub fn close_tabs(dev: &Device, run_id: &str) -> Value {
     let app = match dev {
         Device::MacChrome => "Google Chrome",
         Device::MacSafari => "Safari",
+        Device::WinChrome => return close_win_chrome(),
         Device::Iphone { .. } => return json!({ "closed": 0, "skipped": "iphone" }),
     };
     let id = sanitize(run_id);
@@ -424,11 +478,44 @@ return n"#
     json!({ "closed": String::from_utf8_lossy(&o.stdout).trim().parse::<u64>().unwrap_or(0) })
 }
 
+/// Ends the Chrome that [`launch`] started. Without `/F` Chrome closes its windows itself and keeps the profile (and
+/// with it the shader cache) intact; the hard way follows after 5 s.
+fn close_win_chrome() -> Value {
+    let Some(mut c) = WIN_CHROME.lock().unwrap().take() else { return json!({ "closed": 0 }) };
+    let pid = c.id().to_string();
+    let taskkill = |force: bool| {
+        let mut k = Command::new("taskkill");
+        k.args(["/PID", &pid, "/T"]).stdout(Stdio::null()).stderr(Stdio::null());
+        if force {
+            k.arg("/F");
+        }
+        let _ = k.status();
+    };
+    taskkill(false);
+    let t = Instant::now();
+    while t.elapsed() < Duration::from_secs(5) {
+        if let Ok(Some(_)) = c.try_wait() {
+            return json!({ "closed": 1 });
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    taskkill(true);
+    let _ = c.wait();
+    json!({ "closed": 1, "forced": true })
+}
+
 /// Runs the launch command; WE-0303 on failure. `devicectl` sometimes reports CoreDeviceError 10004 ("the process
 /// identifier of the launched application could not be determined") right after Safari closed its last tab; the
 /// same command a few seconds later works, so that one is retried (up to 3 attempts).
 pub fn launch(cmd: &[String]) -> WeResult<()> {
     let shell = shell_join(cmd);
+    if cfg!(windows) {
+        // chrome.exe is the browser itself and runs until its window closes: start it and go on
+        let child = Command::new(&cmd[0]).args(&cmd[1..]).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn();
+        let child = child.map_err(|e| WeError::new("WE-0303", format!("{}: {e}", cmd[0])).detail(json!({ "cmd": shell })))?;
+        *WIN_CHROME.lock().unwrap() = Some(child);
+        return Ok(());
+    }
     let mut attempt = 0;
     let out = loop {
         attempt += 1;

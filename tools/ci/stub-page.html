@@ -1,0 +1,8 @@
+<!doctype html>
+<!-- CI (windows job): the smallest page `we run` accepts: a boot beacon, then a final report. No engine, no GPU. -->
+<title>stub</title>
+<script>
+  const post = (o) => fetch('/report' + location.search, { method: 'POST', body: JSON.stringify(o) });
+  post({ stage: 'boot', t: performance.now() })
+    .then(() => post({ frame_ms_p50: 16.7, frame_ms_p95: 17, frame_ms_max: 18, first_frame_ms: 100, frames: 60 }));
+</script>
