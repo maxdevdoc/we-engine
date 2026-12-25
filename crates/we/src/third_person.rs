@@ -35,9 +35,9 @@ pub struct ThirdPerson {
     pub shoulder: f32,
     /// How fast the body turns toward the movement direction, rad/s.
     pub turn_speed: f32,
-    /// Jump apex above the ground, m (0 = no jump). The jump is the body's arc; the walker capsule stays on the ground.
+    /// Jump apex, m (0 = no jump). The player lands on what is below: a crate, a ledge, the next roof.
     pub jump_height: f32,
-    /// Fall acceleration of the jump, m/s².
+    /// Fall acceleration, m/s².
     pub gravity: f32,
     /// The camera swings behind the body while it moves: how fast the orbit eases toward the body's facing, 1/s
     /// (0 = never, the camera turns only by mouse / drag). It waits 0.6 s after the last look input and does not
@@ -47,7 +47,7 @@ pub struct ThirdPerson {
     pub action_buttons: bool,
     /// State: world yaw the body faces (radians, 0 = toward -Z). Yours to set while a free pose is pinned.
     pub facing: f32,
-    /// State: height of the feet above the ground, m (> 0 while jumping). Yours to set while a free pose is pinned.
+    /// State: height of the feet above what is below them, m (> 0 while jumping or falling). Yours to set while a free pose is pinned.
     pub altitude: f32,
     /// State (read): horizontal speed, m/s.
     pub speed: f32,
@@ -85,7 +85,6 @@ pub(crate) struct ThirdPersonRig {
     /// Where the body stands (feet, world): follows the walker except on free camera poses.
     anchor: Vec3,
     last: Option<Vec3>,
-    vertical: f32,
     /// Seconds since the player last turned the camera.
     look_idle: f32,
 }
@@ -116,7 +115,7 @@ pub(crate) fn init(
                 ChildOf(body),
             ));
         }
-        commands.entity(e).insert(ThirdPersonRig { body, anchor: t.translation, last: None, vertical: 0.0, look_idle: 0.0 });
+        commands.entity(e).insert(ThirdPersonRig { body, anchor: t.translation, last: None, look_idle: 0.0 });
         crate::web::set_jump_ui(tp.jump_height > 0.0);
         crate::web::set_action_ui(tp.action_buttons);
     }
@@ -255,6 +254,7 @@ pub(crate) fn drive(
     time: Res<Time>,
     input: Res<WalkInput>,
     tour: Res<TourState>,
+    footing: Query<&crate::footing::Footing>,
     cfg: Res<RunConfig>,
     world: CameraWorld,
     mut players: Query<(Entity, &mut Walker, &mut ThirdPerson, &mut ThirdPersonRig, &Transform, &Children, Option<&mut Character>)>,
@@ -266,6 +266,7 @@ pub(crate) fn drive(
     let pinned = cfg.pose.is_some();
     for (e, mut w, mut tp, mut rig, t, children, character) in &mut players {
         let free_camera = tour.active && tour.free;
+        let foot = footing.get(e).copied().unwrap_or_default();
         if !free_camera {
             let here = t.translation;
             if !pinned && dt > 0.0 {
@@ -285,17 +286,7 @@ pub(crate) fn drive(
                         w.yaw += d;
                     }
                 }
-                if input.jump && !tour.active && tp.altitude <= 0.0 && tp.jump_height > 0.0 {
-                    rig.vertical = (2.0 * tp.gravity * tp.jump_height).sqrt();
-                }
-                if rig.vertical != 0.0 || tp.altitude > 0.0 {
-                    tp.altitude += rig.vertical * dt;
-                    rig.vertical -= tp.gravity * dt;
-                    if tp.altitude <= 0.0 {
-                        tp.altitude = 0.0;
-                        rig.vertical = 0.0;
-                    }
-                }
+                tp.altitude = foot.altitude;
             }
             if pinned {
                 // standing at a ground pose: looking where the pose looks
@@ -303,21 +294,25 @@ pub(crate) fn drive(
             }
             rig.last = Some(here);
             rig.anchor = here;
-        } else if let Some(g) = &world.ground {
-            rig.anchor.y = g.height(rig.anchor.x, rig.anchor.z);
+        } else {
+            if foot.floor.is_none() && let Some(g) = &world.ground {
+                rig.anchor.y = g.height(rig.anchor.x, rig.anchor.z);
+            }
             rig.last = None;
         }
         if !(pinned && free_camera) && let Some(mut c) = character {
-            let (speed, airborne) = (if free_camera { 0.0 } else { tp.speed }, tp.altitude > 0.02);
+            let (speed, airborne) = (if free_camera { 0.0 } else { tp.speed }, if pinned { tp.altitude > 0.02 } else { !foot.grounded && tp.altitude > 0.02 });
             if (c.speed - speed).abs() > 1e-3 || c.airborne != airborne {
                 c.speed = speed;
                 c.airborne = airborne;
             }
         }
-        // body: at the anchor (expressed in the walker's frame), turned to `facing`, lifted by the jump
+        // body: at the anchor (expressed in the walker's frame), turned to `facing`, eased over steps like the camera;
+        // on a pinned pose lifted by the altitude the game set (in play the walker itself is up there)
+        let lift = if pinned { tp.altitude } else if free_camera { 0.0 } else { foot.eye_offset };
         let inv = t.compute_affine().inverse();
         if let Ok(mut b) = bodies.get_mut(rig.body) {
-            let local = inv.transform_point3(rig.anchor + Vec3::Y * tp.altitude);
+            let local = inv.transform_point3(rig.anchor + Vec3::Y * lift);
             let rot = Quat::from_rotation_y(tp.facing - w.yaw);
             if b.translation.distance_squared(local) > 1e-10 || b.rotation.angle_between(rot) > 1e-5 {
                 *b = Transform { translation: local, rotation: rot, scale: Vec3::ONE };
@@ -334,7 +329,7 @@ pub(crate) fn drive(
             tp.camera_distance = 0.0;
             continue;
         }
-        let pivot_local = Vec3::new(tp.shoulder, tp.height, 0.0);
+        let pivot_local = Vec3::new(tp.shoulder, tp.height + if pinned { 0.0 } else { foot.eye_offset }, 0.0);
         let back_local = Quat::from_rotation_x(w.pitch) * Vec3::Z;
         let (pivot, back) = (t.transform_point(pivot_local), t.rotation * back_local);
         let free = world.free_distance(e, pivot, back, tp.distance + CAMERA_MARGIN) - CAMERA_MARGIN;

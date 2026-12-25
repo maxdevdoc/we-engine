@@ -29,6 +29,7 @@ mod character;
 mod config;
 mod cpu;
 mod error;
+mod footing;
 mod mover;
 mod ocean;
 #[cfg(feature = "physics")]
@@ -50,6 +51,7 @@ pub use character::{ActionPhase, BoneSocket, Character, CharacterEvent, Prop, sw
 pub use mover::Mover;
 pub use config::{Profile, RunConfig};
 pub use error::WeError;
+pub use footing::Footing;
 pub use cpu::CpuFrame;
 pub use report::{SceneReady, SceneReport};
 pub use snapshot::{Pose, PoseCatalog, TourState};
@@ -61,7 +63,7 @@ pub use water::Water;
 pub use ocean::{Ocean, OceanWaves, Sky};
 pub use weather::{Fire, Weather, WeatherKind};
 pub use world::{Atmosphere, Collider, Heightfield, Rng, Terrain, WalkArea, moonlight};
-pub use we_physics::{Body, Gravity, Kick, PhysMaterial, PhysError, Pin, Shape, Velocity, Wind};
+pub use we_physics::{Body, Gravity, Impact, Kick, PhysMaterial, PhysError, Pin, Shape, SolidMesh, Velocity, Wind};
 /// Reflective surfaces and the memoized lighting cache (`we-probes`): one component each on a `Mesh3d` entity.
 pub use we_probes::{Chrome, Glass, Mirror, ProbeLit, ProbeVolume};
 

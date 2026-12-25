@@ -20,6 +20,8 @@ pub struct Pose {
     pub eye: Vec3,
     pub target: Vec3,
     pub ground: bool,
+    /// With `ground`: `eye.y` and `target.y` are world heights all the same (standing on a floor, `floor_pose`).
+    pub floor: bool,
 }
 
 /// The game's named views. Insert it as a resource; `we snapshot --poses a,b` and `we run` (tour) use it.
@@ -38,12 +40,18 @@ impl PoseCatalog {
     }
     /// Absolute eye and target.
     pub fn pose(mut self, name: &str, eye: [f32; 3], target: [f32; 3]) -> Self {
-        self.0.push(Pose { name: name.into(), eye: Vec3::from(eye), target: Vec3::from(target), ground: false });
+        self.0.push(Pose { name: name.into(), eye: Vec3::from(eye), target: Vec3::from(target), ground: false, floor: false });
         self
     }
     /// Walker standing at `at` (x, z), eye height 1.65 m, looking level toward `toward` (x, z).
     pub fn ground_pose(mut self, name: &str, at: [f32; 2], toward: [f32; 2]) -> Self {
-        self.0.push(Pose { name: name.into(), eye: Vec3::new(at[0], 1.65, at[1]), target: Vec3::new(toward[0], 1.65, toward[1]), ground: true });
+        self.0.push(Pose { name: name.into(), eye: Vec3::new(at[0], 1.65, at[1]), target: Vec3::new(toward[0], 1.65, toward[1]), ground: true, floor: false });
+        self
+    }
+    /// Walker standing on a floor at `feet` (x, y, z), eye height 1.65 m, looking level toward `toward` (x, z).
+    pub fn floor_pose(mut self, name: &str, feet: [f32; 3], toward: [f32; 2]) -> Self {
+        let y = feet[1] + 1.65;
+        self.0.push(Pose { name: name.into(), eye: Vec3::new(feet[0], y, feet[2]), target: Vec3::new(toward[0], y, toward[1]), ground: true, floor: true });
         self
     }
     pub fn get(&self, name: &str) -> Option<&Pose> {
@@ -54,7 +62,7 @@ impl PoseCatalog {
     }
     /// World eye/target (ground poses resolved on the heightfield).
     pub fn resolve(p: &Pose, g: Option<&Heightfield>) -> (Vec3, Vec3) {
-        match (p.ground, g) {
+        match (p.ground && !p.floor, g) {
             (true, Some(g)) => (
                 p.eye + Vec3::Y * g.height(p.eye.x, p.eye.z),
                 p.target + Vec3::Y * g.height(p.target.x, p.target.z).max(g.height(p.eye.x, p.eye.z)),
@@ -229,7 +237,8 @@ pub(crate) fn drive_pose(
     let (e0, e1) = (clear(&cat.0[i].name, e0), clear(&cat.0[(i + 1) % n].name, e1));
     let (eye, target) = (e0.lerp(e1, f), t0.lerp(t1, f));
     tour.free = !(cat.0[i].ground && cat.0[(i + 1) % n].ground);
-    let eye = match (&ground, cat.0[i].ground && cat.0[(i + 1) % n].ground) {
+    let on_terrain = |p: &Pose| p.ground && !p.floor;
+    let eye = match (&ground, on_terrain(&cat.0[i]) && on_terrain(&cat.0[(i + 1) % n])) {
         (Some(g), true) => Vec3::new(eye.x, g.height(eye.x, eye.z) + 1.65, eye.z),
         _ => eye,
     };

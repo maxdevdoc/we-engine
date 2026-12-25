@@ -20,6 +20,7 @@
 pub mod error;
 pub mod material;
 mod systems;
+pub mod wecol;
 pub mod world;
 pub mod xpbd;
 
@@ -170,6 +171,51 @@ pub enum Shape {
     Cylinder { radius: f32, half_height: f32 },
 }
 
+/// The collision mesh of a model, loaded from a `.wecol` file (`we-cluster build house.glb --collider`): walls with
+/// doorways, floors and stairs as they are, in one component next to the drawn mesh.
+/// `commands.spawn((ClusterMesh(assets.load("house.wecl")), SolidMesh(assets.load("house.wecol")), Transform::default()))`.
+/// The body is `Body::fixed()` unless you add another one (`Body::kinematic()` for a lift or a door).
+#[derive(Component, Clone, Debug)]
+#[require(Body = Body::fixed())]
+pub struct SolidMesh(pub Handle<ColliderMesh>);
+
+/// A loaded `.wecol` (see [`SolidMesh`]).
+#[derive(Asset, TypePath, Clone, Debug)]
+pub struct ColliderMesh(pub wecol::ColliderData);
+
+#[derive(Default, TypePath)]
+pub(crate) struct ColliderMeshLoader;
+
+impl bevy::asset::AssetLoader for ColliderMeshLoader {
+    type Asset = ColliderMesh;
+    type Settings = ();
+    type Error = std::io::Error;
+
+    async fn load(&self, reader: &mut dyn bevy::asset::io::Reader, _: &(), _: &mut bevy::asset::LoadContext<'_>) -> Result<ColliderMesh, std::io::Error> {
+        let mut bytes = Vec::new();
+        reader.read_to_end(&mut bytes).await?;
+        wecol::ColliderData::decode(&bytes).map(ColliderMesh).map_err(std::io::Error::other)
+    }
+
+    fn extensions(&self) -> &[&str] {
+        &["wecol"]
+    }
+}
+
+/// Two bodies started to touch (or one hit the terrain): sounds, damage, breaking things.
+/// `fn thud(mut hits: MessageReader<Impact>) { for h in hits.read() { if h.speed > 2.0 { .. } } }`.
+/// Sent once per contact, for pairs with at least one dynamic rigid body; deformables send none.
+#[derive(Message, Clone, Copy, Debug, PartialEq)]
+pub struct Impact {
+    /// A dynamic body.
+    pub a: Entity,
+    /// What it hit: another body, the player, a `Collider` footprint; `None` = the terrain.
+    pub b: Option<Entity>,
+    pub point: Vec3,
+    /// How fast they closed in, m/s.
+    pub speed: f32,
+}
+
 /// One-shot impulse (N·s) at the center of mass, applied at the next physics step and then removed:
 /// `commands.entity(ball).insert(Kick(Vec3::new(0.0, 4.0, -6.0)))`. Works on rigid and deformable bodies.
 #[derive(Component, Clone, Copy, Debug, PartialEq)]
@@ -285,6 +331,9 @@ impl Plugin for PhysicsPlugin {
             .init_resource::<PhysicsFocus>()
             .init_resource::<Gravity>()
             .init_resource::<Wind>()
+            .add_message::<Impact>()
+            .init_asset::<ColliderMesh>()
+            .init_asset_loader::<ColliderMeshLoader>()
             .configure_sets(Update, (PhysicsSet::Sync, PhysicsSet::Step, PhysicsSet::Writeback).chain())
             .add_systems(
                 Update,

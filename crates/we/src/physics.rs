@@ -9,6 +9,7 @@ use bevy::prelude::*;
 use rapier3d::dynamics::RigidBodyHandle;
 use rapier3d::geometry::{ColliderBuilder, ColliderHandle};
 use we_physics::rapier3d;
+use we_physics::world::collider_tag;
 use we_physics::{Ground, Physics, PhysicsClock, PhysicsFocus, PhysicsStats};
 
 /// Default simulated time before a deterministic snapshot (`?simt=`), seconds.
@@ -67,6 +68,7 @@ pub(crate) fn bridge(
         }
         .position(rapier3d::math::Pose::from_parts(pos, yaw))
         .friction(0.6)
+        .user_data(collider_tag(e, false))
         .build();
         let h = phys.add_static(col);
         commands.entity(e).insert(FootprintCollider(h));
@@ -85,7 +87,7 @@ pub(crate) fn bridge(
                 }
             }
             None => {
-                let col = ColliderBuilder::capsule_y((half - w.radius).max(0.05), w.radius).friction(0.3).build();
+                let col = ColliderBuilder::capsule_y((half - w.radius).max(0.05), w.radius).friction(0.3).user_data(collider_tag(e, true)).build();
                 let h = phys.add_kinematic(center, col);
                 commands.entity(e).insert(WalkerBody(h));
             }
