@@ -149,6 +149,7 @@ pub(crate) fn drive_pose(
     time: Res<Time>,
     mut tour: ResMut<TourState>,
     ready: Res<crate::report::SceneReady>,
+    probe: Option<Res<crate::report::Probe>>,
     mut walkers: Query<(&mut Walker, &mut Transform)>,
     colliders: Query<(&Collider, &GlobalTransform), Without<Walker>>,
     mut reported: Local<bool>,
@@ -211,10 +212,15 @@ pub(crate) fn drive_pose(
         return;
     }
     tour.active = true;
-    tour.t += time.delta_secs();
     // 5 s per leg (eye and target lerp), wraps
     let leg = 5.0;
     let n = cat.0.len();
+    if cfg.get("tour").as_deref() == Some("lap") {
+        // one lap over the sampled frames, whatever the frame rate: every run measures the same views
+        tour.t = probe.map_or(0.0, |p| p.sampled_share()) * leg * n as f32;
+    } else {
+        tour.t += time.delta_secs();
+    }
     let i = (tour.t / leg) as usize % n;
     let f = (tour.t / leg).fract();
     let f = f * f * (3.0 - 2.0 * f);
