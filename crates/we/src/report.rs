@@ -47,6 +47,10 @@ pub(crate) struct Probe {
     occ: Vec<[u64; 7]>,
     cache_views: [u64; 3],
     done: bool,
+    /// Sampled frames in which clusters were dropped (a full visible list or index buffer).
+    overflow_frames: u64,
+    /// `RunConfig::frames` once sampling runs (0 before).
+    sample_frames: usize,
     hud_t: f64,
     failed: bool,
     exit: bool,
@@ -77,6 +81,13 @@ pub(crate) struct Probe {
     ready_max_ms: f64,
     /// frames since an MSAA change made behind the loading veil (scene-ready waits for its pipeline rebuild)
     veil_frames: Option<u32>,
+}
+
+impl Probe {
+    /// 0..1: how much of the sampled window has passed (`?tour=lap`).
+    pub(crate) fn sampled_share(&self) -> f32 {
+        if self.sample_frames == 0 { 0.0 } else { (self.frames.len() as f32 / (WARMUP_FRAMES + self.sample_frames) as f32).min(1.0) }
+    }
 }
 
 /// A frame this long after scene-ready is a visible stall (ROADMAP C3 target: none on iPhone).
@@ -278,9 +289,13 @@ pub(crate) fn startup(cfg: Res<RunConfig>, mut p: ResMut<Probe>, profile: Res<we
 }
 
 /// Governor LOD knob → cluster runtime threshold.
-pub(crate) fn bridge_lod(lod: Res<ClusterLodThreshold>, mut s: ResMut<ClusterSettings>, cfg: Res<RunConfig>, mut once: Local<bool>) {
+pub(crate) fn bridge_lod(lod: Res<ClusterLodThreshold>, mut s: ResMut<ClusterSettings>, cfg: Res<RunConfig>, profile: Option<Res<we_quality::plugin::ActiveProfile>>, mut once: Local<bool>) {
     if !*once {
         *once = true;
+        // the runtime drops clusters past this cap: it must not sit below what the profile allows on screen
+        if let Some(p) = profile {
+            s.max_triangles_per_batch = s.max_triangles_per_batch.max(p.0.max_triangles as u32);
+        }
         // `?clusterdbg=N`: cluster shading A/B switches (ClusterSettings::debug_flags).
         if let Some(v) = cfg.get("clusterdbg").and_then(|v| v.parse().ok()) {
             s.debug_flags = v;
@@ -576,6 +591,9 @@ pub(crate) fn probe(
     if let Some(l) = p.last {
         p.frames.push(now - l);
         p.tris.push(stats.triangles_drawn);
+        if p.frames.len() > WARMUP_FRAMES && stats.overflow > 0 {
+            p.overflow_frames += 1;
+        }
         p.shadow_tris.push(stats.shadow_triangles_drawn);
         p.occ.push([stats.occlusion_tested, stats.occlusion_deferred, stats.occlusion_late, stats.occlusion_culled, stats.occlusion_culled_triangles, stats.occlusion_late_triangles, (stats.hiz_views > 0) as u64]);
         for (a, b) in p.cache_views.iter_mut().zip(stats.shadow_cache_views) {
@@ -591,6 +609,7 @@ pub(crate) fn probe(
         }
     }
     p.last = Some(now);
+    p.sample_frames = cfg.frames;
     if p.frames.len() < WARMUP_FRAMES + cfg.frames {
         return;
     }
@@ -683,6 +702,7 @@ pub(crate) fn probe(
         "reflection_triangles_drawn": stats.reflection_triangles_drawn,
         "batches": stats.batches,
         "overflow": stats.overflow,
+        "overflow_frames": p.overflow_frames,
         "gpu_select_ms": stats.gpu_select_ms,
         "gpu_draw_ms": stats.gpu_draw_ms,
         "threshold_px": settings.threshold_px,

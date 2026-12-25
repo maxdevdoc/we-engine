@@ -1,0 +1,11 @@
+[package]
+name = "fractal-bench"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[package.metadata.we]
+poses = "skin,near,inside,far,overview"
+
+[dependencies]
+we = { path = "../../crates/we" }

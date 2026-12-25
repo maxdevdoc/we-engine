@@ -445,7 +445,7 @@ fn enemies(
 (pin quality knobs, any subset; snapshots honour them) · `phys=hz:60,sub:6,it:3,def:4,freeze:40` · `texfmt=astc|bc7|etc2|rgba` ·
 `emu=828x1792` (canvas of a phone's physical pixels) · `scale=0.5` pin the internal resolution · `upscale=off|taa`
 (temporal upscaling; also `knobs=…,up:taa`) · `shadowcache=0` draw every shadow caster every frame (A/B) · `hiz=0|1|auto` occlusion culling of clusters (default auto) · `passes=1` · `frames=600` frames sampled after the scene is ready ·
-`tour=0` (automated runs tour the poses by default, 5 s per leg) · `hud=1` stats overlay ·
+`tour=0` (automated runs tour the poses by default, 5 s per leg; `tour=lap` one lap over the sampled frames: runs of different speed see the same views) · `hud=1` stats overlay ·
 `pipelined=0` (web default 1: render world of frame n runs before the main world of n+1, docs/decisions/0021) ·
 `gpuevery=N` GPU timestamps every N-th frame (iPhone profiles 8: timed frames are not overlapped by iOS Safari) ·
 `gputime=0` no GPU timer · `govfeed=last` pre-ADR-0024 governor feed (A/B) · `taav=0|1|2|3` TAA resolve full/lean/lean+Catmull-Rom/copy (iPhone profiles: lean) ·

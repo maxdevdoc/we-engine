@@ -38,9 +38,9 @@ the repository is ~500k tokens of Rust and ~150k tokens of docs.
 
 | crate | what it is | lines of Rust |
 |---|---|---|
-| `we` | # we — 3D games for the web (WebGPU PWA) written by agents | 6109 |
+| `we` | # we — 3D games for the web (WebGPU PWA) written by agents | 6135 |
 | `we-cli` | `we`: build, serve and run the engine on real targets; every result is JSON, every failure a `WE-xxxx` code | 6866 |
-| `we-cluster` | `we-cluster`: offline cluster LOD DAG builder ("Nanite-lite" for WebGPU without 64-bit atomics) | 8292 |
+| `we-cluster` | `we-cluster`: offline cluster LOD DAG builder ("Nanite-lite" for WebGPU without 64-bit atomics) | 8373 |
 | `we-clusters-bevy` | `we-clusters-bevy`: GPU cluster LOD ("Nanite-lite") runtime for Bevy 0.20 on WebGPU. | 5868 |
 | `we-compat` | Browser compatibility layer of `we`. | 1330 |
 | `we-doc-examples` | Goal C9 ("all examples are tests"): the ```rust blocks of llms.txt and docs/agent-guide.md and the `we new` | 68 |
@@ -60,8 +60,8 @@ Open a file from this list at the part you need (`grep -n 'fn name'`, then read 
 | file | lines | what |
 |---|---|---|
 | `src/character.rs` | 898 | Animated, skinned characters: [`Character`] loads a `.glb` made by `we-cluster character` (one skeleton, the |
-| `src/report.rs` | 872 | Probe and final report (what `we run` returns): stage beacons, first frame, scene-ready, frame p50/p95/max |
-| `src/snapshot.rs` | 472 | Named camera poses: deterministic snapshots (`?pose=x&snapshot=1`, used by `we snapshot`), pinned views |
+| `src/report.rs` | 892 | Probe and final report (what `we run` returns): stage beacons, first frame, scene-ready, frame p50/p95/max |
+| `src/snapshot.rs` | 478 | Named camera poses: deterministic snapshots (`?pose=x&snapshot=1`, used by `we snapshot`), pinned views |
 | `src/web.rs` | 467 | Page bridge. On wasm the probe lives in a wasm-bindgen `inline_js` module: it is imported (and its top level |
 | `src/world.rs` | 422 | Scene helpers: terrain heightfield, scattering, colliders, night atmosphere (fog + ambient), moonlight. |
 | `src/third_person.rs` | 413 | Third-person player: [`ThirdPerson`] next to a [`Walker`] turns the first-person walker into a body you see |
@@ -99,13 +99,13 @@ Open a file from this list at the part you need (`grep -n 'fn name'`, then read 
 | `examples/render_cut.rs` | 496 | End-to-end GPU path, headless: `.wecl` sections uploaded as-is → compute LOD cut + frustum |
 | `src/tex.rs` | 473 | Textures for cluster meshes: decode (PNG/JPEG), resize, encode once to **UASTC** (Basis Universal, |
 | `src/main.rs` | 458 | `we-cluster` CLI. |
+| `src/procgen.rs` | 413 | Deterministic procedural test meshes (terrain, rock, tree) of a requested triangle count, |
 | `src/gltf_io.rs` | 406 | glTF 2.0 input (all triangle primitives of the default scene, node transforms baked, merged |
 | `src/texgen.rs` | 358 | Procedural PBR texture sets (CC0 by construction: generated from noise here, no source images): |
 | `tests/foliage.rs` | 356 | Foliage branch of the cluster DAG: classification, area-preserving thinning, impostor root, |
 | `src/impostor.rs` | 356 | Canopy impostor: a hemi-octahedral billboard impostor ("Octahedral Impostors", Ryan Brucks 2018; |
 | `tests/cut.rs` | 355 | Spec tests of the cluster DAG, the `.wecl` format and the CPU reference cut. |
 | `tests/gpu.rs` | 335 | The WGSL cut shader (`shaders/cluster_select.wgsl`) must select exactly the clusters the CPU |
-| `src/procgen.rs` | 332 | Deterministic procedural test meshes (terrain, rock, tree) of a requested triangle count, |
 | `src/dag.rs` | 299 | Cluster LOD DAG builder on top of meshoptimizer's `clusterlod` (MIT, vendored by the `meshopt` crate). |
 | `src/mesh.rs` | 224 | Source mesh: indexed triangles with positions, normals and (optional) UVs, vertex colours and |
 | `src/material.rs` | 188 | Material slots of a `.wecl` v3 (glTF metallic-roughness, one record per slot) and their texture |
@@ -208,11 +208,8 @@ Open a file from this list at the part you need (`grep -n 'fn name'`, then read 
 
 | path | what |
 |---|---|
+| `bench/fractal` | Fractal — the engine's polygon benchmark: a Mandelbulb of 0.5 M triangles, repeated on itself `?depth=1..5` times |
 | `bench/point-lab` | Point-light shadow lab (ADR 0023): a room with a door and a window, a table, a chair, a lamp; outside a crate |
-| `bench/showcase/game` | Night camp — a third-person walk around a lakeside forest camp at night, on `we`. |
-| `bench/walker/we` | Nightwalk — night forest walker on `we` (benchmark «Бродилка», attempt B). |
-| `bench/walker/we/tools/assetgen` | Nightwalk asset generator: every mesh of the scene is generated here from code (CC0 by construction). |
-| `bench/walker/we2` | «Поляна» — night walk to an abandoned log cabin by a lake (benchmark B2 on `we`). |
 | `examples/walker-template` | Walker Template — night forest walker on `we`. Run: `we build web && we run --device mac-chrome --port 4410`. |
 | `spikes/bevy-web` | Спайк недели 1: Bevy 0.20 → wasm → WebGPU (Safari iOS 26). |
 | `spikes/character` | Week 15 demo: an animated third-person character on the walker-template terrain. |
@@ -261,3 +258,4 @@ The title is the conclusion. Read a record only when you change what it decided.
 - `0031` The iPhone profile is picked by the screen, not by the user agent alone (1k tokens)
 - `0032` Weather and fire: one particle pipeline for rain, snow, splashes, flames, embers and smoke (4k tokens)
 - `0033` Animated third-person character: Bevy glTF + animation behind `we/character`, offline `we-cluster character` (5k tokens)
+- `0034` The polygon benchmark is a fractal; the walker benchmark and the demo game are gone (1k tokens)

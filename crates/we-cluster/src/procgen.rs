@@ -13,6 +13,9 @@ pub enum Kind {
     Rock,
     /// Branching tubes + disconnected leaf cards (foliage stress case).
     Tree,
+    /// Mandelbulb, about 2.4 m across: a closed fractal surface with detail at every scale (polygon benchmark,
+    /// `bench/fractal`). Vertex colours from the orbit trap. No seed: there is only one.
+    Bulb,
 }
 
 impl Kind {
@@ -21,6 +24,7 @@ impl Kind {
             "terrain" => Some(Kind::Terrain),
             "rock" => Some(Kind::Rock),
             "tree" => Some(Kind::Tree),
+            "bulb" => Some(Kind::Bulb),
             _ => None,
         }
     }
@@ -29,6 +33,7 @@ impl Kind {
             Kind::Terrain => "terrain",
             Kind::Rock => "rock",
             Kind::Tree => "tree",
+            Kind::Bulb => "bulb",
         }
     }
 }
@@ -40,6 +45,7 @@ pub fn generate(kind: Kind, tris: usize, seed: u64) -> SourceMesh {
         Kind::Terrain => terrain(tris, seed),
         Kind::Rock => rock(tris, seed),
         Kind::Tree => tree(tris, seed),
+        Kind::Bulb => bulb(tris),
     }
 }
 
@@ -144,19 +150,29 @@ fn terrain(tris: usize, seed: u64) -> SourceMesh {
 // ---------------------------------------------------------------- rock
 
 fn rock(tris: usize, seed: u64) -> SourceMesh {
+    let mut m = cube_sphere(tris);
+    for (p, uv) in m.positions.iter_mut().zip(&mut m.uvs) {
+        let dir = *p;
+        let big = fbm(scale(dir, 1.3), 3, seed) * 0.45;
+        let detail = fbm(scale(dir, 6.0), 7, seed ^ 99) * 0.12;
+        let r = 1.6 * (1.0 + big + detail);
+        *p = [dir[0] * r, dir[1] * r * 0.7, dir[2] * r];
+        *uv = [(dir[0] + 1.0) * 2.0, (dir[2] + 1.0) * 2.0];
+    }
+    m.normals = compute_normals(&m.positions, &m.indices);
+    m
+}
+
+/// Closed unit sphere from a cube with `sqrt(tris / 12)` quads per side: positions = directions, uvs zero, no normals.
+fn cube_sphere(tris: usize) -> SourceMesh {
     let s = ((tris as f64 / 12.0).sqrt().round() as u32).max(1); // quads per cube-face side
     let mut lookup: HashMap<(u32, u32, u32), u32> = HashMap::new();
     let mut m = SourceMesh::default();
     let mut vid = |m: &mut SourceMesh, l: (u32, u32, u32)| -> u32 {
         *lookup.entry(l).or_insert_with(|| {
             let c = [l.0, l.1, l.2].map(|v| v as f32 / s as f32 * 2.0 - 1.0);
-            let dir = normalize_or(c, [0.0, 1.0, 0.0]);
-            let big = fbm(scale(dir, 1.3), 3, seed) * 0.45;
-            let detail = fbm(scale(dir, 6.0), 7, seed ^ 99) * 0.12;
-            let r = 1.6 * (1.0 + big + detail);
-            let p = [dir[0] * r, dir[1] * r * 0.7, dir[2] * r];
-            m.positions.push(p);
-            m.uvs.push([(dir[0] + 1.0) * 2.0, (dir[2] + 1.0) * 2.0]);
+            m.positions.push(normalize_or(c, [0.0, 1.0, 0.0]));
+            m.uvs.push([0.0; 2]);
             (m.positions.len() - 1) as u32
         })
     };
@@ -186,6 +202,49 @@ fn rock(tris: usize, seed: u64) -> SourceMesh {
             }
         }
     }
+    m
+}
+
+// ---------------------------------------------------------------- bulb
+
+/// Power-8 Mandelbulb (z -> z^8 + c in spherical coordinates): distance estimate at `c` (Hart et al. 1989 for the
+/// method) and the orbit trap (smallest |z|), or `None` inside the set.
+fn bulb_distance(c: [f32; 3]) -> Option<(f32, f32)> {
+    let (mut z, mut dr, mut trap) = (c, 1.0f32, f32::MAX);
+    for _ in 0..12 {
+        let r = length(z);
+        if r > 2.0 {
+            return Some((0.5 * r.ln() * r / dr, trap));
+        }
+        trap = trap.min(r);
+        dr = 8.0 * r.powi(7) * dr + 1.0;
+        let (theta, phi) = ((z[1] / r.max(1e-9)).clamp(-1.0, 1.0).acos() * 8.0, z[2].atan2(z[0]) * 8.0);
+        let r8 = r.powi(8);
+        z = add(scale([theta.sin() * phi.cos(), theta.cos(), theta.sin() * phi.sin()], r8), c);
+    }
+    None
+}
+
+/// The surface seen from outside: every vertex of a cube-sphere is marched towards the centre up to the fractal.
+fn bulb(tris: usize) -> SourceMesh {
+    let mut m = cube_sphere(tris);
+    m.colors = m.positions.iter_mut().zip(&mut m.uvs).map(|(p, uv)| {
+        let dir = *p;
+        let (mut r, mut trap) = (1.3f32, 1.0f32);
+        for _ in 0..400 {
+            let Some((d, t)) = bulb_distance(scale(dir, r)) else { break };
+            trap = t;
+            if d < 2e-4 || r < 0.2 {
+                break;
+            }
+            r -= d * 0.8;
+        }
+        *p = scale(dir, r);
+        *uv = [dir[0], dir[2]];
+        // folds (small trap; it runs 0.65..1.0 over the surface) red, the outer skin sand
+        let k = ((trap - 0.65) / 0.35).clamp(0.0, 1.0);
+        [0.62 + 0.2 * k, 0.1 + 0.6 * k, 0.03 + 0.45 * k, 1.0]
+    }).collect();
     m.normals = compute_normals(&m.positions, &m.indices);
     m
 }
@@ -319,7 +378,7 @@ mod tests {
 
     #[test]
     fn sizes_and_determinism() {
-        for kind in [Kind::Terrain, Kind::Rock, Kind::Tree] {
+        for kind in [Kind::Terrain, Kind::Rock, Kind::Tree, Kind::Bulb] {
             let a = generate(kind, 20_000, 1);
             let b = generate(kind, 20_000, 1);
             a.validate().unwrap();
@@ -328,5 +387,27 @@ mod tests {
             assert_eq!(a.positions, b.positions);
             assert_eq!(a.indices, b.indices);
         }
+    }
+
+    #[test]
+    fn bulb_is_closed_and_fractal() {
+        let m = generate(Kind::Bulb, 100_000, 0);
+        let mut edges = HashMap::new();
+        for t in m.indices.chunks(3) {
+            for (a, b) in [(t[0], t[1]), (t[1], t[2]), (t[2], t[0])] {
+                *edges.entry((a.min(b), a.max(b))).or_insert(0) += 1;
+            }
+        }
+        assert!(edges.values().all(|n| *n == 2), "watertight");
+        let r: Vec<f32> = m.positions.iter().map(|p| length(*p)).collect();
+        let (lo, hi) = r.iter().fold((f32::MAX, 0.0f32), |(a, b), r| (a.min(*r), b.max(*r)));
+        assert!(lo > 0.3 && hi < 1.3 && hi - lo > 0.2, "radius {lo}..{hi}");
+        // detail does not run out: a finer mesh of the same surface has more area
+        let area = |m: &SourceMesh| m.indices.chunks(3).map(|t| {
+            let [a, b, c] = [0, 1, 2].map(|k| m.positions[t[k] as usize]);
+            length(cross(sub(b, a), sub(c, a))) as f64 / 2.0
+        }).sum::<f64>();
+        let (coarse, fine) = (area(&generate(Kind::Bulb, 10_000, 0)), area(&generate(Kind::Bulb, 400_000, 0)));
+        assert!(fine > coarse * 1.1, "area {coarse} -> {fine}");
     }
 }

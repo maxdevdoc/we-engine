@@ -39,7 +39,7 @@ Everything else is in [`llms.txt`](llms.txt) and [`docs/agent-guide.md`](docs/ag
 - `crates/we`: the engine facade games depend on; `crates/we-cli`: the `we` tool; `crates/we-mcp`: MCP server.
 - `crates/we-cluster`, `crates/we-clusters-bevy`: cluster mesh builder and runtime.
 - `crates/we-quality`, `we-light`, `we-physics`, `we-probes`, `we-compat`, `we-snapshot`: subsystems.
-- `examples/walker-template`: the game `we new` scaffolds. `bench/`: benchmarks. `docs/decisions`: design records.
+- `examples/walker-template`: the game `we new` scaffolds. `bench/fractal`: the polygon benchmark. `docs/decisions`: design records.
 
 ## Contributing
 

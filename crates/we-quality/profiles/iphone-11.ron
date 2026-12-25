@@ -1,5 +1,5 @@
 // iPhone 11 (A13, 4-core GPU), Safari iOS 26+/27, WebGPU over https.
-// Measured device: bench/walker/RESULTS-A.md (three.js attempt A, 2026-12-12) and spikes/bevy-web/results/iphone11-*.
+// Measured device: the three.js walker (2026-12-12, bench/walker at 7f99ca2) and spikes/bevy-web/results/iphone11-*.
 (
   id: "iphone-11",
   name: "iPhone 11 (A13), Safari iOS 26+",

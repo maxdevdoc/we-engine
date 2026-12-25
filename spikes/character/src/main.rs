@@ -2,7 +2,7 @@
 //!
 //! `Walker` + `ThirdPerson` + `Character::new("hero.glb")`: WASD / stick to move (camera-relative), mouse / drag to
 //! orbit, Shift to run, Space to jump, C to sit down and stand up. Assets: `sh tools/gen-assets.sh` (needs the CC0
-//! sources from bench/showcase/tools/fetch-assets.sh).
+//! sources from spikes/character/tools/fetch-assets.sh).
 //!
 //! Combat: sword (`hand_r`) and shield (`lowerarm_l`) as `Prop`s on `BoneSocket`s; J / left click / touch ATK = an upper-body
 //! slash with a hit window, K / right click / touch BLK = shield up; eight spiders (`Character` + `Mover`, their own rig) close in, bite, and die when the

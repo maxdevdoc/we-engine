@@ -2,7 +2,7 @@
 //!
 //! ```text
 //! we-cluster build in.glb -o out.wecl [--json] [--max-tris 128] [--max-verts 128] [--group 16] [foliage options]
-//! we-cluster gen --kind tree|terrain|rock --tris N [--seed S] -o out.glb [--wecl out.wecl] [--json] [foliage options]
+//! we-cluster gen --kind tree|terrain|rock|bulb --tris N [--seed S] -o out.glb [--wecl out.wecl] [--json] [foliage options]
 //! we-cluster info file.wecl [--json]
 //! we-cluster cut file.wecl [--threshold 1] [--height 1080] [--fov 60] [--json]
 //! we-cluster bake-impostor file.wecl [--tile 256]
@@ -37,7 +37,7 @@ use we_cluster::{BuildOptions, WeclFile, build_wecl, cut_curve, file_stats, gltf
 
 const USAGE: &str = "usage:
   we-cluster build <in.glb|in.gltf> -o <out.wecl> [--json] [--max-tris 128] [--max-verts 128] [--group 16] [FOLIAGE]
-  we-cluster gen --kind tree|terrain|rock --tris <N> [--seed 1] [-o out.glb] [--wecl out.wecl] [--json] [FOLIAGE]
+  we-cluster gen --kind tree|terrain|rock|bulb --tris <N> [--seed 1] [-o out.glb] [--wecl out.wecl] [--json] [FOLIAGE]
   we-cluster info <file.wecl> [--json]
   we-cluster cut <file.wecl> [--threshold 1] [--height 1080] [--fov 60] [--json]
   we-cluster bake-impostor <file.wecl> [--tile 256]
@@ -252,7 +252,7 @@ fn run() -> Result<(), String> {
             v
         }
         "gen" => {
-            let kind = procgen::Kind::parse(a.get("--kind").ok_or("missing --kind tree|terrain|rock")?).ok_or("unknown --kind")?;
+            let kind = procgen::Kind::parse(a.get("--kind").ok_or("missing --kind tree|terrain|rock|bulb")?).ok_or("unknown --kind")?;
             let tris: usize = a.num("--tris", 1_000_000)?;
             let seed: u64 = a.num("--seed", 1)?;
             let t = Instant::now();
