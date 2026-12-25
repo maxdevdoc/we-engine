@@ -436,7 +436,7 @@ pub(crate) fn step(
     let knobs = gov.0.knobs();
     let dt = 1.0 / knobs.step_hz;
     if !clock.running {
-        refresh_queries(&mut phys);
+        // no query refresh here: before the first step it would reorder contacts, and falling stacks settle differently
         return;
     }
     let t0 = Instant::now();
