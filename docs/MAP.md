@@ -46,7 +46,7 @@ the repository is ~500k tokens of Rust and ~150k tokens of docs.
 | `we-doc-examples` | Goal C9 ("all examples are tests"): the ```rust blocks of llms.txt and docs/agent-guide.md and the `we new` | 68 |
 | `we-light` | `we-light`: night lighting that looks good and fits a phone (week 6). | 4443 |
 | `we-mcp` | we-mcp: MCP server over stdio (newline-delimited JSON-RPC 2.0). Hand-written: initialize, ping, | 358 |
-| `we-physics` | # we-physics — materials and physics for agent-written games | 2663 |
+| `we-physics` | # we-physics — materials and physics for agent-written games | 2748 |
 | `we-probes` | `we-probes`: a memoized lighting cache for WebGPU (no hardware ray tracing) and the reflective surfaces that | 2307 |
 | `we-quality` | `we-quality` — engine layer L3: device profiles, budgets, GPU timing, the quality governor and the | 5761 |
 | `we-snapshot` | `we-snapshot`: frame snapshots and perceptual comparison for the `we` engine. | 746 |
@@ -158,7 +158,7 @@ Open a file from this list at the part you need (`grep -n 'fn name'`, then read 
 |---|---|---|
 | `src/main.rs` | 358 | we-mcp: MCP server over stdio (newline-delimited JSON-RPC 2.0). Hand-written: initialize, ping, |
 
-### we-physics (+1 smaller files)
+### we-physics (+2 smaller files)
 
 | file | lines | what |
 |---|---|---|
