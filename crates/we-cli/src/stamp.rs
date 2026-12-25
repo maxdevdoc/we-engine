@@ -183,7 +183,7 @@ mod tests {
 
     #[test]
     fn stamp_follows_content_and_engine_dir_resolves() {
-        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..").canonicalize().unwrap();
+        let root = crate::util::canonical(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../.."));
         let a = engine_stamp(&root);
         assert_eq!(a.len(), 16);
         assert_eq!(a, engine_stamp(&root));
