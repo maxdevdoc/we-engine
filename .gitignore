@@ -1,9 +1,11 @@
 /target
 **/dist/
 **/node_modules/
-bench/walker/threejs/node_modules/
 /.we/
 /snapshots/
 
-# showcase source assets (bench/showcase/tools/fetch-assets.sh downloads them)
-/bench/showcase/assets-src/
+# character source assets (spikes/character/tools/fetch-assets.sh downloads them)
+/spikes/character/assets-src/
+# removed from the repository (last at 7f99ca2): local builds and downloads may still lie there
+/bench/showcase/
+/bench/walker/

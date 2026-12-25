@@ -2,12 +2,18 @@
 # Assets of the character spike into web/assets/ (nothing binary is committed):
 # - terrain, trees, rocks and their textures: procedural, the same as examples/walker-template;
 # - hero.glb + hero.<material>.<map>.wetex: `we-cluster character` over the CC0 Quaternius files that
-#   bench/showcase/tools/fetch-assets.sh downloads (bench/showcase/ASSETS.md): the base body as the mesh and
+#   spikes/character/tools/fetch-assets.sh downloads (spikes/character/ASSETS.md): the base body as the mesh and
 #   skeleton, ten clips of the Universal Animation Library retargeted onto it.
 # Builder: <target dir>/release/we-cluster, rebuilt by cargo when its sources changed (`WE_CLUSTER=<binary>` skips that).
 set -eu
 here=$(cd "$(dirname "$0")/.." && pwd)
 engine=${WE_ENGINE:-$(cd "$here" && cd "../.." && pwd)}
+# Git Bash passes `/c/...` to a Windows program as it is when the path has brackets or a comma: give it `C:/...`
+if command -v cygpath >/dev/null 2>&1; then
+  here=$(cygpath -m "$here"); engine=$(cygpath -m "$engine")
+  [ -z "${WE_CHARACTER_ASSETS:-}" ] || WE_CHARACTER_ASSETS=$(cygpath -m "$WE_CHARACTER_ASSETS")
+fi
+sources=${WE_CHARACTER_ASSETS:-$here/assets-src}
 out=$here/web/assets
 bin=${WE_CLUSTER:-}
 if [ -z "$bin" ]; then
@@ -29,7 +35,7 @@ tex rock rock
 tex tree bark,leaf
 tex planks planks
 
-src=${WE_SHOWCASE_ASSETS:-$engine/bench/showcase/assets-src}/quaternius
+src=$sources/quaternius
 body="$src/universal-base-characters/Universal Base Characters[Standard]/Base Characters/Godot - UE/Superhero_Male_FullBody.gltf"
 clips="$src/universal-animation-library/Universal Animation Library[Standard]/Unreal-Godot/UAL1_Standard.glb"
 clips2="$src/universal-animation-library-2/Universal Animation Library 2[Standard]/Unreal-Godot/UAL2_Standard.glb"
@@ -37,7 +43,7 @@ clips2="$src/universal-animation-library-2/Universal Animation Library 2[Standar
 # Roll; library 2: Sword_Regular_A, Sword_Block, Idle_Shield_Loop, Hit_Knockback)
 keep=Idle_Loop,Walk_Loop,Jog_Fwd_Loop,Sprint_Loop,Jump_Start,Jump_Loop,Jump_Land,Sitting_Enter,Sitting_Idle_Loop,Sitting_Exit,Sword_Attack,Hit_Chest,Death01,Roll,Sword_Regular_A,Sword_Block,Idle_Shield_Loop,Hit_Knockback
 if [ ! -f "$body" ] || [ ! -f "$clips" ] || [ ! -f "$clips2" ]; then
-  echo "character sources missing: run bench/showcase/tools/fetch-assets.sh first (see bench/showcase/ASSETS.md)" >&2
+  echo "character sources missing: run spikes/character/tools/fetch-assets.sh first (see spikes/character/ASSETS.md)" >&2
   exit 1
 fi
 "$bin" character "$body" --clips "$clips,$clips2" \
@@ -63,10 +69,10 @@ if [ -f "$props/Sword_Bronze.gltf" ]; then
   echo "$out/sword.glb $(wc -c < "$out/sword.glb" | tr -d ' ') bytes, $out/shield.glb $(wc -c < "$out/shield.glb" | tr -d ' ') bytes"
 fi
 
-# An enemy with its own rig and clips (Quaternius Easy Enemy Pack spider, CC0; bench/showcase/ASSETS.md "Enemies"):
+# An enemy with its own rig and clips (Quaternius Easy Enemy Pack spider, CC0; spikes/character/ASSETS.md "Enemies"):
 # the same command, the file is both the mesh and the clip library. --double-sided: like the hero's materials, so
 # the spiders draw with the hero's pipelines.
-spider="${WE_SHOWCASE_ASSETS:-$engine/bench/showcase/assets-src}/quaternius-easy-enemy/Spider.glb"
+spider="$sources/quaternius-easy-enemy/Spider.glb"
 if [ -f "$spider" ]; then
   "$bin" character "$spider" --clips "$spider" --double-sided -o "$out/spider.glb" --json > "$here/spider.build.json"
   echo "$out/spider.glb $(wc -c < "$out/spider.glb" | tr -d ' ') bytes"

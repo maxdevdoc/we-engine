@@ -1,3 +1,0 @@
-# Shares the engine build directory (relative to this crate): Bevy and the engine crates compile once.
-[build]
-target-dir = "../../../target"

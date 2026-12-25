@@ -1,0 +1,7 @@
+# sha256	bytes	destination	source   (see fetch-assets.sh; licenses in ../ASSETS.md)
+cc73fc4e495b82958207316596317a3f40b9fa38065bde1027937452da537724	15904933	quaternius/universal-animation-library.zip	itch:quaternius/universal-animation-library/17958403
+4008ea208a604773a2b2177d965f0f5d3195498b5bf838c3f5785d68e95f2a68	18735003	quaternius/universal-animation-library-2.zip	itch:quaternius/universal-animation-library-2/17958478
+fdbf1804c90dfc1ea03e992bff7da2dfd1a79318e13270a660180f9308455f40	128968391	quaternius/universal-base-characters.zip	itch:quaternius/universal-base-characters/15861669
+d7d1196601ddeadedfb7288f8e5624c35ad1a7287fc68de97c223b6e8ce2b926	268858174	quaternius/modular-character-outfits-fantasy.zip	itch:quaternius/modular-character-outfits-fantasy/21360543
+8b6f7e806d222e585478f0e1bdc6b271bbc7bc6f84dd6af8ca703a7c64f0cb1e	150213360	quaternius/fantasy-props-megakit.zip	itch:quaternius/fantasy-props-megakit/13887750
+d759e35f6cf5adc7eb7e3f70135cd2a808787fc36337a523015592ba840ccd6d	449008	quaternius-easy-enemy/Spider.glb	https://static.poly.pizza/4259fbdb-afb5-4d40-9108-363625dd6b6e.glb
