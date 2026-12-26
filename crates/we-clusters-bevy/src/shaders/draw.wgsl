@@ -45,6 +45,11 @@ struct Lights {
     counts: vec4<u32>,         // x: point/spot lights
     cascades: array<Cascade, 4>,
     points: array<PointLight, 8>,
+    // Baked indirect light (baked.rs, decision 0037).
+    gi_min: vec4<f32>,         // grid box min, w = strength × exposure (0: none, flat ambient)
+    gi_size: vec4<f32>,        // grid box size, w = last mip of the cubemap
+    gi_dims: vec4<f32>,        // probes per axis
+    gi_eye: vec4<f32>,         // where the cubemap was taken, w = reflection strength / mean irradiance there
 }
 
 struct VsOut {
@@ -88,6 +93,9 @@ struct ImpOut {
 @group(1) @binding(4) var tonemap_sampler: sampler;
 // Bevy's point-light shadow cubes as a 2D array (no cube-array capability needed): layer = light × 6 + face.
 @group(1) @binding(5) var point_shadow_map: texture_depth_2d_array;
+@group(1) @binding(6) var gi_grid: texture_3d<f32>;      // axis blocks +x -x +y -y +z -z along z, irradiance / PI
+@group(1) @binding(7) var gi_cube: texture_cube<f32>;
+@group(1) @binding(8) var gi_sampler: sampler;
 
 // Material textures of the batch: 2D arrays, layer = material slot (a 1-layer texture serves every slot).
 @group(2) @binding(0) var base_tex: texture_2d_array<f32>;
@@ -415,6 +423,34 @@ fn apply_fog(c: vec3<f32>, P: vec3<f32>) -> vec3<f32> {
     return mix(view.fog_color.rgb, c, keep);
 }
 
+// Baked irradiance / PI at P for a surface facing n (ambient cube, 3 fetches).
+fn baked_irradiance(P: vec3<f32>, n: vec3<f32>) -> vec3<f32> {
+    let d = lights.gi_dims.xyz;
+    let g = clamp((P - lights.gi_min.xyz) / lights.gi_size.xyz * d, vec3<f32>(0.5), d - 0.5) / d;
+    let z = g.z / 6.0;
+    let ax = textureSampleLevel(gi_grid, gi_sampler, vec3<f32>(g.xy, z + select(1.0, 0.0, n.x >= 0.0) / 6.0), 0.0).rgb;
+    let ay = textureSampleLevel(gi_grid, gi_sampler, vec3<f32>(g.xy, z + select(3.0, 2.0, n.y >= 0.0) / 6.0), 0.0).rgb;
+    let az = textureSampleLevel(gi_grid, gi_sampler, vec3<f32>(g.xy, z + select(5.0, 4.0, n.z >= 0.0) / 6.0), 0.0).rgb;
+    let n2 = n * n;
+    return ax * n2.x + ay * n2.y + az * n2.z;
+}
+
+// Diffuse and specular indirect light of S from the bake. The probe is read half a cell off the surface, where it
+// is less likely to sit inside the wall. The cubemap is seen from one point: its brightness follows the local
+// irradiance, so that the floor under a table does not mirror the lamps above it.
+fn baked_light() -> vec3<f32> {
+    let half_cell = 0.5 * lights.gi_size.xyz / lights.gi_dims.xyz;
+    let e = baked_irradiance(S.P + S.Ng * half_cell, S.N);
+    let r = reflect(-S.V, S.N);
+    // parallax correction against the box
+    let inv = 1.0 / (r + select(vec3<f32>(-1e-5), vec3<f32>(1e-5), r >= vec3<f32>(0.0)));
+    let t = max((lights.gi_min.xyz - S.P) * inv, (lights.gi_min.xyz + lights.gi_size.xyz - S.P) * inv);
+    let hit = S.P + r * max(min(t.x, min(t.y, t.z)), 0.0);
+    let seen = textureSampleLevel(gi_cube, gi_sampler, hit - lights.gi_eye.xyz, S.perceptual_roughness * lights.gi_size.w).rgb;
+    let local = min(dot(e, vec3<f32>(0.2126, 0.7152, 0.0722)) * lights.gi_eye.w, 2.0);
+    return (S.diffuse * e + EnvBRDFApprox(S.F0, S.F_ab) * seen * local) * lights.gi_min.w;
+}
+
 fn shade() -> vec3<f32> {
     if ((view.post.z & 16u) != 0u) {
         // A/B: Lambert from the directional light + ambient only.
@@ -453,9 +489,15 @@ fn shade() -> vec3<f32> {
         direct = direct + brdf(ld) * l.color.rgb * (atten * vis);
     }
     // pbr_ambient.wesl: diffuse + specular ambient (EnvBRDFApprox) × GlobalAmbientLight × occlusion.
-    let diffuse_ambient = EnvBRDFApprox(S.diffuse, F_AB(1.0, S.NdotV));
-    let specular_ambient = EnvBRDFApprox(S.F0, S.F_ab) * clamp(dot(S.F0, vec3<f32>(50.0 * 0.33)), 0.0, 1.0);
-    let c = direct + (diffuse_ambient + specular_ambient) * view.ambient.rgb * S.occlusion + S.emissive;
+    var indirect = vec3<f32>(0.0);
+    if (lights.gi_min.w > 0.0) {
+        indirect = baked_light();
+    } else {
+        let diffuse_ambient = EnvBRDFApprox(S.diffuse, F_AB(1.0, S.NdotV));
+        let specular_ambient = EnvBRDFApprox(S.F0, S.F_ab) * clamp(dot(S.F0, vec3<f32>(50.0 * 0.33)), 0.0, 1.0);
+        indirect = (diffuse_ambient + specular_ambient) * view.ambient.rgb;
+    }
+    let c = direct + indirect * S.occlusion + S.emissive;
     return apply_fog(c, S.P);
 }
 

@@ -41,7 +41,7 @@ the repository is ~500k tokens of Rust and ~150k tokens of docs.
 | `we` | # we — 3D games for the web (WebGPU PWA) written by agents | 8085 |
 | `we-cli` | `we`: build, serve and run the engine on real targets; every result is JSON, every failure a `WE-xxxx` code | 6885 |
 | `we-cluster` | `we-cluster`: offline cluster LOD DAG builder ("Nanite-lite" for WebGPU without 64-bit atomics) | 8492 |
-| `we-clusters-bevy` | `we-clusters-bevy`: GPU cluster LOD ("Nanite-lite") runtime for Bevy 0.20 on WebGPU. | 5868 |
+| `we-clusters-bevy` | `we-clusters-bevy`: GPU cluster LOD ("Nanite-lite") runtime for Bevy 0.20 on WebGPU. | 5916 |
 | `we-compat` | Browser compatibility layer of `we`. | 1330 |
 | `we-doc-examples` | Goal C9 ("all examples are tests"): the ```rust blocks of llms.txt and docs/agent-guide.md and the `we new` | 68 |
 | `we-light` | `we-light`: night lighting that looks good and fits a phone (week 6). | 4443 |
@@ -120,9 +120,9 @@ Open a file from this list at the part you need (`grep -n 'fn name'`, then read 
 
 | file | lines | what |
 |---|---|---|
-| `src/render.rs` | 3138 | Render-world side: GPU assets, per-view buffers, compute selection, indirect draws, shadows, stats. |
-| `src/shaders/draw.wgsl` | 720 | we-clusters-bevy: raster of the selected clusters (common.wgsl is prepended; the Rust side replaces |
-| `src/lib.rs` | 658 | `we-clusters-bevy`: GPU cluster LOD ("Nanite-lite") runtime for Bevy 0.20 on WebGPU. |
+| `src/render.rs` | 3176 | Render-world side: GPU assets, per-view buffers, compute selection, indirect draws, shadows, stats. |
+| `src/shaders/draw.wgsl` | 762 | we-clusters-bevy: raster of the selected clusters (common.wgsl is prepended; the Rust side replaces |
+| `src/lib.rs` | 668 | `we-clusters-bevy`: GPU cluster LOD ("Nanite-lite") runtime for Bevy 0.20 on WebGPU. |
 | `src/stream.rs` | 569 | Streaming of cluster levels and texture mips by visibility (ADR 0025). |
 | `src/asset.rs` | 561 | `.wecl` as a Bevy asset: the file bytes are kept as-is (they are uploaded to storage buffers |
 | `src/wecl_layout.rs` | 355 | `.wecl` streaming layout (docs/formats/wecl.md, «Стриминг»): pure byte functions, no Bevy. |

@@ -23,6 +23,7 @@
 //! Format: docs/formats/wecl.md. Design and numbers: docs/decisions/0005-cluster-runtime.md.
 
 pub mod asset;
+pub mod baked;
 pub mod heightgrid;
 mod render;
 pub mod shadow_cache;
@@ -31,6 +32,7 @@ pub mod texture;
 pub mod wecl_layout;
 
 pub use asset::{WeclAsset, WeclHeader, WeclHeights, WeclImpostor, WeclLevel, WeclLoader, WeclMaterials, WeclPage, WeclSlot};
+pub use baked::{BakedLight, BakedLightAsset, WegiLoader};
 pub use stream::{ClusterStreaming, StreamStats};
 pub use texture::WetexLoader;
 
@@ -44,6 +46,12 @@ use bevy::image::{ImageAddressMode, ImageFilterMode, ImageLoaderSettings, ImageS
 use bevy::platform::collections::HashMap;
 use bevy::prelude::*;
 use std::sync::{Arc, Mutex};
+
+/// Never part of the cached (static) shadow maps: drawn on top of them every frame. For things that lie still for
+/// long but get pushed, picked up or despawned (loose props): each such change of the static set would otherwise
+/// redraw every cached shadow view with all its static casters.
+#[derive(Component, Clone, Copy, Default, Debug)]
+pub struct MovingCaster;
 
 /// A cluster-LOD mesh instance. Many entities may share one asset; each is one GPU instance.
 /// Needs `Transform` (uniform scale recommended: LOD error is scaled by the largest axis).
@@ -430,6 +438,8 @@ impl Plugin for WeClustersPlugin {
         let shared = SharedStats::default();
         app.init_asset::<WeclAsset>()
             .init_asset_loader::<WeclLoader>()
+            .init_asset::<BakedLightAsset>()
+            .init_asset_loader::<WegiLoader>()
             .init_asset::<WeclPage>()
             .init_asset_loader::<asset::WeclPageLoader>()
             .init_asset::<WeclHeights>()

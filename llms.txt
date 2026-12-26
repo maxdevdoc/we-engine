@@ -270,6 +270,9 @@ fn populate(mut commands: Commands, ground: Res<Heightfield>, assets: Res<AssetS
   (`report.set("key", value)` -> `scene.key` in `we run`). The catalog may be inserted late (e.g. in `populate`, once
   the terrain tells you where things stand): `?pose=` waits until shortly after scene-ready before WE-0701. A pose
   eye inside a `Collider` footprint (a trunk) is moved out by 0.3 m and reported once (warning WE-0706).
+- A believable room: bake the indirect light (`we::advanced::BakedLight::new(assets.load("room.wegi"))`, docs/formats/wegi.md):
+  replaces the flat ambient on cluster meshes by bounced light and reflections. Lamps in shades: a wide `SpotLight` has
+  1 shadow view, a `PointLight` 6. Loose props that get pushed or picked up: add `we::advanced::MovingCaster` to the mesh.
 - Lights on cluster meshes: directional (moon), `SpotLight` and `PointLight` shadows all work (cluster meshes cast
   into and receive them like `Mesh3d`). A lamp in a room: `PointLight { shadow_maps_enabled: true, range: 8.0, .. }`
   (keep `range` tight: casters are culled to it). The profile budgets them: knob `point_shadows` = how many of the
