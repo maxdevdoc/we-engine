@@ -200,8 +200,9 @@ fn push(mut commands: Commands, keys: Res<ButtonInput<KeyCode>>, bodies: Query<(
     }
 }
 fn look(mut commands: Commands, cam: Single<Entity, Added<WalkerCamera>>, mut lights: Query<&mut Flashlight>) {
-    // post effects go on the walker's camera (anything from `we::bevy`)
-    commands.entity(*cam).insert((we::bevy::camera::Hdr, we::bevy::post_process::bloom::Bloom::NATURAL));
+    // glow, tone curve, colour grade, vignette in one line; other effects of `we::bevy` go on the walker's camera
+    commands.insert_resource(Look::cinema());
+    commands.entity(*cam).insert(we::bevy::post_process::effect_stack::ChromaticAberration::default());
     for mut f in &mut lights {
         f.intensity *= 0.5;
     }

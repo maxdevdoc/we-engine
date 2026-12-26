@@ -144,18 +144,18 @@ fn update_mirrors(
     mut slots: ResMut<Slots>,
     mut stats: ResMut<MirrorStats>,
     mut images: ResMut<Assets<Image>>,
-    main: Query<(&Camera, &GlobalTransform, &Projection, Option<&Exposure>, Option<&Frustum>), (With<ReflectedCamera>, Without<MirrorCamera>)>,
+    main: Query<(&Camera, &GlobalTransform, &Projection, Option<&Exposure>, Option<&Frustum>, Option<Ref<DistanceFog>>), (With<ReflectedCamera>, Without<MirrorCamera>)>,
     mut mirrors: Query<(Entity, &mut PlanarMirror, &GlobalTransform, Option<&Aabb>), Without<MirrorCamera>>,
     mut cams: Query<(&mut Transform, &mut GlobalTransform, &mut Projection, &mut Camera), (With<MirrorCamera>, Without<PlanarMirror>, Without<ReflectedCamera>)>,
 ) {
     let budget = q.as_ref().map_or(1, |q| q.mirrors) as usize;
     let div = q.as_ref().map_or(2, |q| q.mirror_div).max(1);
     let main = main.iter().find(|(c, ..)| c.is_active);
-    let frustum = main.and_then(|m| m.4);
+    let frustum = main.as_ref().and_then(|m| m.4);
     stats.mirrors = mirrors.iter().count() as u32;
     // Score candidates: facing the camera, visible last frame, closer = better.
     let mut cand: Vec<(f32, Entity)> = vec![];
-    if let Some((_, gt, Projection::Perspective(_), ..)) = main {
+    if let Some((_, gt, Projection::Perspective(_), ..)) = &main {
         let cam = gt.translation();
         for (e, m, mgt, aabb) in &mirrors {
             let n = (mgt.rotation() * m.normal).normalize_or_zero();
@@ -177,7 +177,7 @@ fn update_mirrors(
     let want = cand.len().min(budget);
     stats.candidates = cand.len() as u32;
     stats.slots = want as u32;
-    let full = main.and_then(|(c, ..)| c.physical_target_size()).unwrap_or(UVec2::new(1280, 720));
+    let full = main.as_ref().and_then(|(c, ..)| c.physical_target_size()).unwrap_or(UVec2::new(1280, 720));
     let size = UVec2::new(full.x.div_ceil(div).max(16), full.y.div_ceil(div).max(16));
     stats.slot_size = if want > 0 { size } else { UVec2::ZERO };
     // Drop extra slots.
@@ -190,7 +190,10 @@ fn update_mirrors(
             images.remove(i.id());
         }
     }
-    let exposure = main.and_then(|(_, _, _, e, _)| e.copied()).unwrap_or_default();
+    let exposure = main.as_ref().and_then(|m| m.3.copied()).unwrap_or_default();
+    // The mirrored world stands in the same haze (and draws with the same pipelines as the main view, not with a
+    // second set without fog).
+    let fog = main.as_ref().and_then(|m| m.5.as_ref()).map(|f| (f.is_changed(), DistanceFog::clone(f)));
     let mut assigned: Vec<(Entity, usize)> = vec![];
     for (i, (_, e)) in cand.iter().take(want).enumerate() {
         if slots.0.len() <= i {
@@ -210,7 +213,8 @@ fn update_mirrors(
                 commands.entity(c).insert(RenderTarget::from(h));
             }
         }
-        if slot.camera.is_none() {
+        let fresh = slot.camera.is_none();
+        if fresh {
             let c = commands
                 .spawn((
                     Camera3d::default(),
@@ -233,11 +237,16 @@ fn update_mirrors(
                 .id();
             slot.camera = Some(c);
         }
+        if let (Some(c), Some((changed, f))) = (slot.camera, &fog)
+            && (fresh || *changed)
+        {
+            commands.entity(c).insert(f.clone());
+        }
         assigned.push((*e, i));
     }
     // Write textures into mirrors and place the cameras.
-    let main_view = main.and_then(|(_, gt, p, ..)| match p {
-        Projection::Perspective(p) => Some((*gt, p.clone())),
+    let main_view = main.as_ref().and_then(|(_, gt, p, ..)| match p {
+        Projection::Perspective(p) => Some((**gt, p.clone())),
         _ => None,
     });
     for (e, mut m, mgt, _) in &mut mirrors {

@@ -396,6 +396,7 @@ pub(crate) fn apply_reflections(
     knobs: Option<Res<QualityKnobs>>,
     cfg: Res<RunConfig>,
     mut q: ResMut<we_light::ReflectionQuality>,
+    wet: Query<(), With<we_light::Wet>>,
     mut last: Local<Option<we_light::ReflectionQuality>>,
 ) {
     use we_light::{QualityPreset, ReflectionQuality};
@@ -406,6 +407,11 @@ pub(crate) fn apply_reflections(
         FogQuality::Medium => QualityPreset::Medium,
         FogQuality::Low | FogQuality::Off => QualityPreset::Low,
     });
+    // A wet street without its mirror image is a dark street: it keeps one quarter-size mirror at Low
+    // (iPhone 11: about 1 ms of GPU, decision 0038).
+    if level != FogQuality::Off && !wet.is_empty() {
+        want.mirrors = want.mirrors.max(1);
+    }
     if let Some(v) = cfg.get("refl") {
         want.set("refl", &v);
     }

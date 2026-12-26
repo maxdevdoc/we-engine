@@ -32,6 +32,7 @@ mod config;
 mod cpu;
 mod error;
 mod footing;
+mod look;
 mod mover;
 mod ocean;
 #[cfg(feature = "physics")]
@@ -55,6 +56,8 @@ mod web;
 mod world;
 
 pub use character::{ActionPhase, BoneSocket, Character, CharacterEvent, Prop, sweep_hits};
+pub use look::Look;
+pub use we_light::{Film, Wet};
 pub use mover::Mover;
 pub use config::{Profile, RunConfig};
 pub use error::WeError;
@@ -296,6 +299,8 @@ impl Plugin for WeRuntimePlugin {
         app.add_plugins((we_light::NightFogPlugin, we_light::webfix::WebGpuMemoryPlugin, water::WaterFacadePlugin, ocean::OceanFacadePlugin, weather::WeatherFacadePlugin));
         // Mirrors / chrome / glass + the probe cache (budgeted by the governor's `reflections` knob).
         app.add_plugins(we_probes::WeProbesPlugin);
+        // Film look and wet ground (decision 0038).
+        app.add_plugins((look::plugin, we_light::WetPlugin));
         // GPU stage markers (`gpu_passes_ms`): "after shadows" also after the cluster shadow pass.
         if let Some(ra) = app.get_sub_app_mut(bevy::render::RenderApp) {
             ra.configure_sets(

@@ -38,13 +38,13 @@ the repository is ~500k tokens of Rust and ~150k tokens of docs.
 
 | crate | what it is | lines of Rust |
 |---|---|---|
-| `we` | # we — 3D games for the web (WebGPU PWA) written by agents | 8085 |
+| `we` | # we — 3D games for the web (WebGPU PWA) written by agents | 8263 |
 | `we-cli` | `we`: build, serve and run the engine on real targets; every result is JSON, every failure a `WE-xxxx` code | 6885 |
 | `we-cluster` | `we-cluster`: offline cluster LOD DAG builder ("Nanite-lite" for WebGPU without 64-bit atomics) | 8492 |
 | `we-clusters-bevy` | `we-clusters-bevy`: GPU cluster LOD ("Nanite-lite") runtime for Bevy 0.20 on WebGPU. | 6090 |
 | `we-compat` | Browser compatibility layer of `we`. | 1330 |
 | `we-doc-examples` | Goal C9 ("all examples are tests"): the ```rust blocks of llms.txt and docs/agent-guide.md and the `we new` | 68 |
-| `we-light` | `we-light`: night lighting that looks good and fits a phone (week 6). | 4443 |
+| `we-light` | `we-light`: night lighting that looks good and fits a phone (week 6). | 4831 |
 | `we-mcp` | we-mcp: MCP server over stdio (newline-delimited JSON-RPC 2.0). Hand-written: initialize, ping, | 358 |
 | `we-physics` | # we-physics — materials and physics for agent-written games | 3096 |
 | `we-probes` | `we-probes`: a memoized lighting cache for WebGPU (no hardware ray tracing) and the reflective surfaces that | 2307 |
@@ -65,14 +65,15 @@ Open a file from this list at the part you need (`grep -n 'fn name'`, then read 
 | `src/snapshot.rs` | 487 | Named camera poses: deterministic snapshots (`?pose=x&snapshot=1`, used by `we snapshot`), pinned views |
 | `src/ui.rs` | 480 | The game's interface: text, bars, messages, menus, inventory, the game's own keys and touch buttons ([`Ui`], |
 | `src/web.rs` | 469 | Page bridge. On wasm the probe lives in a wasm-bindgen `inline_js` module: it is imported (and its top level |
-| `src/lib.rs` | 431 | # we — 3D games for the web (WebGPU PWA) written by agents |
-| `src/world.rs` | 422 | Scene helpers: terrain heightfield, scattering, colliders, night atmosphere (fog + ambient), moonlight. |
+| `src/lib.rs` | 436 | # we — 3D games for the web (WebGPU PWA) written by agents |
+| `src/world.rs` | 428 | Scene helpers: terrain heightfield, scattering, colliders, night atmosphere (fog + ambient), moonlight. |
 | `src/third_person.rs` | 408 | Third-person player: [`ThirdPerson`] next to a [`Walker`] turns the first-person walker into a body you see |
 | `src/walker.rs` | 397 | First-person walker: desktop WASD + mouse look (pointer lock on click), Shift run, F flashlight; |
 | `src/sound.rs` | 287 | Sound (feature `audio`): procedural sounds on Bevy audio (rodio → cpal → WebAudio on the web), so a game |
 | `src/soundfile.rs` | 286 | The game's own sound files: effects, voices, music ([`SoundFile`], [`Mixer`]; decision 0036). The browser decodes |
 | `src/sense.rs` | 278 | What a game asks about the space around the player: who is inside a [`Zone`], what a ray hits ([`Rays`]). |
 | `src/config.rs` | 247 | Run configuration: page URL query (web) or `--k v` args / `WE_QUERY` (native), device profile choice. |
+| `src/look.rs` | 165 | The film look of the whole game in one resource (decision 0038). |
 | `src/weather.rs` | 158 | Weather and fire: the [`Weather`] resource (`Clear / Fog / Rain / Snow`, intensity, wind) and the [`Fire`] |
 
 ### we-cli (+2 smaller files)
@@ -142,20 +143,21 @@ Open a file from this list at the part you need (`grep -n 'fn name'`, then read 
 | `src/lib.rs` | 161 | Browser compatibility layer of `we`. |
 | `tests/pipeline_cost.rs` | 152 | Which texture types does each pipeline of a page load really use? |
 
-### we-light (+2 smaller files)
+### we-light (+5 smaller files)
 
 | file | lines | what |
 |---|---|---|
 | `src/weather.rs` | 1045 | Weather and fire (decision 0032): rain, snow, splashes on ground and water, campfires (flames, embers, |
 | `src/ocean.rs` | 1044 | Open sea and a dramatic sky (decision 0019). |
 | `src/bake.rs` | 602 | Offline light baker (native, CPU, deterministic) + the runtime loader for its output. |
-| `src/fog.rs` | 520 | Cheap volumetric fog with visible flashlight / moon shafts. |
-| `src/lib.rs` | 486 | `we-light`: night lighting that looks good and fits a phone (week 6). |
+| `src/fog.rs` | 524 | Cheap volumetric fog with visible flashlight / moon shafts. |
+| `src/lib.rs` | 490 | `we-light`: night lighting that looks good and fits a phone (week 6). |
 | `src/weather.wgsl` | 471 | Weather and fire particles (decision 0032): rain streaks, snowflakes, splashes/ripples, flames, embers and |
 | `src/ocean.wesl` | 469 | we-light ocean + sky (one file, entry points picked by the materials' `specialize`). |
-| `src/mirror.rs` | 289 | Planar mirrors of any orientation, budget-limited (generalises the water reflection camera). |
+| `src/mirror.rs` | 298 | Planar mirrors of any orientation, budget-limited (generalises the water reflection camera). |
 | `src/water.rs` | 279 | Lake surface for mobile. |
-| `src/fog_march.wesl` | 223 | we-light: low-resolution volumetric fog ray-march (see fog.rs). |
+| `src/film.rs` | 262 | The film pass: tone curve, colour grade, vignette, grain and bars in one full-screen pass (decision 0038). |
+| `src/fog_march.wesl` | 225 | we-light: low-resolution volumetric fog ray-march (see fog.rs). |
 | `src/webfix.rs` | 178 | GPU memory leaks of Bevy 0.20 + wgpu 30 on the WebGPU backend, and their fixes (WE-0008). |
 
 ### we-mcp
@@ -225,6 +227,7 @@ Open a file from this list at the part you need (`grep -n 'fn name'`, then read 
 | `spikes/ocean` | Ocean spike (week 10): the engine's open sea and sky in the manner of Ivan Aivazovsky. |
 | `spikes/physics` | Week 9 physics demo on the `we` facade: one `PhysMaterial` per mesh decides how it behaves. |
 | `spikes/reflect` | Week 9 demo: mirrors, chrome and glass in a cabin at night (`we-probes` + `we-light`). |
+| `spikes/street` | Week 19 demo (not a game) of decision 0038: a wet street at night under `Look::night()`. |
 | `spikes/weather` | Weather spike (week 15, decision 0032): a night camp with a camp fire, and rain / snow / fog over the forest |
 
 ## Decisions (docs/decisions)
@@ -268,3 +271,4 @@ The title is the conclusion. Read a record only when you change what it decided.
 - `0035` The player walks on solid bodies: floors, stairs, bridges, lifts; zones, rays and impacts (1k tokens)
 - `0036` Interface, sound files and saves belong to the page (1k tokens)
 - `0037` Baked indirect light for rooms (1k tokens)
+- `0038` A film look in one line, wet ground (1k tokens)
