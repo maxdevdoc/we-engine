@@ -22,13 +22,17 @@ use bevy::light::{DirectionalLightShadowMap, PointLightShadowMap, ShadowFilterin
 use bevy::prelude::*;
 
 pub mod bake;
+pub mod film;
 pub mod fog;
 pub mod mirror;
 pub mod ocean;
 pub mod water;
 pub mod weather;
 pub mod webfix;
+pub mod wet;
 
+pub use film::{Film, FilmPlugin};
+pub use wet::{Wet, WetPlugin};
 pub use fog::{NightFog, NightFogPlugin};
 pub use mirror::{PlanarMirror, PlanarMirrorPlugin, MIRROR_LAYER};
 pub use water::Water;

@@ -21,7 +21,7 @@ use bevy::core_pipeline::{
     schedule::{Core3d, Core3dSystems},
     FullscreenShader,
 };
-use bevy::light::{FogVolume, VolumetricFog};
+use bevy::light::{FogVolume, VolumetricFog, VolumetricLight};
 use bevy::pbr::{MeshPipelineViewLayoutKey, MeshPipelineViewLayouts, MeshViewBindGroup, ViewKeyCache};
 use bevy::prelude::*;
 use bevy::render::{
@@ -123,7 +123,7 @@ struct FogGpu {
     scales: Vec4,
     /// full size (xy), low size (zw).
     sizes: Vec4,
-    /// steps, div, frame, unused.
+    /// steps, div, frame, 1 = lamps without shadow maps light the fog.
     steps_div: UVec4,
 }
 
@@ -260,9 +260,13 @@ fn extract_fog(
     q: Extract<Option<Res<LightQuality>>>,
     time: Extract<Res<Time>>,
     cams: Extract<Query<(RenderEntity, &Camera, &NightFog, &Projection)>>,
+    lamps: Extract<Query<(Option<&PointLight>, Option<&SpotLight>), With<VolumetricLight>>>,
     mut frame: Local<u32>,
 ) {
     *frame = frame.wrapping_add(1);
+    // Bevy marks a lamp as volumetric only when it has a shadow map, too dear for a street of lamps. One
+    // `VolumetricLight` on a lamp without shadows switches the beams on for all such lamps.
+    let bare = lamps.iter().any(|(p, s)| p.is_some_and(|p| !p.shadow_maps_enabled) || s.is_some_and(|s| !s.shadow_maps_enabled));
     for (re, cam, fog, proj) in &cams {
         let mut ec = commands.entity(re);
         let enabled = q.as_ref().is_none_or(|q| q.fog == FogMode::Cheap);
@@ -291,7 +295,7 @@ fn extract_fog(
             wind_jitter: (fog.wind * t).extend(fog.jitter),
             scales: Vec4::new(fog.sun_scale, fog.local_scale, near, if fog.temporal_jitter { 1.0 } else { 0.0 }),
             sizes: Vec4::ZERO,
-            steps_div: UVec4::new(steps, div, *frame, 0),
+            steps_div: UVec4::new(steps, div, *frame, bare as u32),
         };
         ec.insert(FogView { gpu, div, steps });
     }

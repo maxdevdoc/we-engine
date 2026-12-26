@@ -9,3 +9,5 @@
 # removed from the repository (last at 7f99ca2): local builds and downloads may still lie there
 /bench/showcase/
 /bench/walker/
+# procedural textures (spikes/street/tools/gen-assets.sh)
+/spikes/street/web/assets/

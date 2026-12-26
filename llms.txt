@@ -220,6 +220,17 @@ fn populate(mut commands: Commands, ground: Res<Heightfield>, assets: Res<AssetS
   `reflections` (High/Medium/Low → ocean high/medium/low); pin `?ocean=high|medium|low`, fine `oceangrid= oceanwaves=
   oceandetail= foam=0|1 rays= spray=`; report `scene.ocean {quality, vertices, triangles, waves, detail, amplitude_m}`.
   Looks best on an `Hdr` camera with `Bloom` (`WalkerCamera`, see spikes/ocean). Demo: `spikes/ocean` (`?preset=storm|moon|golden`).
+- Film look (do this in every game; docs/decisions/0038-film-look.md): `app.insert_resource(Look::cinema())` before `run()` =
+  glow of bright things, film tone curve, colour grade, vignette, grain. Also `Look::blockbuster()` (hard contrast, teal and orange,
+  streaks from lamps), `Look::night()`, `Look::golden()` (sunset), `.bars(2.39)`; change fields: `Look { glow: 0.3, ..Look::night() }`,
+  `film: Film { exposure (stops), contrast, saturation, warmth -1..1, shadows, highlights, tint, vignette, grain, bars }`, also while the
+  game runs (`ResMut<Look>`: flash, fade). Things glow when `emissive` is far above 1 (lamps 20-60, windows 2-6). Do not add `Bloom`,
+  `Tonemapping` or `ColorGrading` yourself next to it. `?look=off|cinema|blockbuster|night|golden` compares. iPhone 11: +1.4 ms GPU.
+- Wet road, puddles: `Wet::default()` next to `Mesh3d(Plane3d)` + `MeshMaterial3d<StandardMaterial>` (asphalt with normal and ORM
+  textures); fields `film`, `puddles`, `size`, `rain` (0..1). One flat mesh per street, surface at the entity's origin, not a `ClusterMesh`;
+  a mirror camera renders the scene once more (iPhone 11: about 1 ms, 3-5 s of first-ever load). Demo: `spikes/street`.
+- Lamp beams in the air: `Atmosphere { volumetric_density, beam }` + `we::bevy::light::VolumetricLight` on the lamps; without shadow
+  maps too (then every unshadowed lamp gets a beam, and beams pass through walls).
 - Weather and fire (docs/decisions/0032-weather-fire.md): `commands.insert_resource(Weather::rain(0.7))` — a resource,
   default `Weather::clear()`; also `Weather::fog(i)`, `Weather::snow(i)`, `.with_wind(x, z)` (m/s); fields `kind` (`we::WeatherKind`),
   `intensity` 0..1, `wind`; change it any time (`*weather = Weather::snow(0.5)`). Rain streaks and snowflakes follow the camera, are

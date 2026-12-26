@@ -178,7 +178,9 @@ fn fragment(@builtin(position) position: vec4<f32>) -> @location(0) vec4<f32> {
         for (var k: u32 = ranges.first_point_light_index_offset; k < ranges.first_rect_light_index_offset; k = k + 1u) {
             let light_id = clustering::get_clusterable_object_id(k);
             let lt = &clustered_lights.data[light_id];
-            if (((*lt).flags & POINT_LIGHT_FLAGS_VOLUMETRIC_BIT) == 0u) {
+            // Bevy flags only lamps with shadow maps; steps_div.w: lamps without one light the fog too
+            let bare = fog.steps_div.w == 1u && ((*lt).flags & POINT_LIGHT_FLAGS_SHADOWS_ENABLED_BIT) == 0u;
+            if (((*lt).flags & POINT_LIGHT_FLAGS_VOLUMETRIC_BIT) == 0u && !bare) {
                 continue;
             }
             let to_light = (*lt).position_radius.xyz - p;
