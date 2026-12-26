@@ -80,7 +80,7 @@ pub use we_probes::{Chrome, Glass, Mirror, ProbeLit, ProbeVolume};
 
 /// Escape hatches below the facade (no stability promise): the crates the facade is built from.
 pub mod advanced {
-    pub use we_clusters_bevy::{AssetMaterials, ClusterLodScale, ClusterSettings, ClusterStats, ClusterStreaming, OcclusionCulling, StreamStats, WeClustersPlugin, WeclAsset, WetexLoader};
+    pub use we_clusters_bevy::{AssetMaterials, MovingCaster, BakedLight, BakedLightAsset, ClusterLodScale, ClusterSettings, ClusterStats, ClusterStreaming, OcclusionCulling, StreamStats, WeClustersPlugin, WeclAsset, WetexLoader};
     pub use we_compat::WeCompatPlugin;
     pub use we_quality::plugin::{ClusterLodThreshold, FrameTimings, GovernedCamera, QualityGovernor, QualityKnobs, QualityPlugin, ScaledCamera};
     pub use we_quality::{DeviceProfile, FogQuality, Knob, ShadowFilter, Step};

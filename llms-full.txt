@@ -275,6 +275,9 @@ fn populate(mut commands: Commands, ground: Res<Heightfield>, assets: Res<AssetS
   (`report.set("key", value)` -> `scene.key` in `we run`). The catalog may be inserted late (e.g. in `populate`, once
   the terrain tells you where things stand): `?pose=` waits until shortly after scene-ready before WE-0701. A pose
   eye inside a `Collider` footprint (a trunk) is moved out by 0.3 m and reported once (warning WE-0706).
+- A believable room: bake the indirect light (`we::advanced::BakedLight::new(assets.load("room.wegi"))`, docs/formats/wegi.md):
+  replaces the flat ambient on cluster meshes by bounced light and reflections. Lamps in shades: a wide `SpotLight` has
+  1 shadow view, a `PointLight` 6. Loose props that get pushed or picked up: add `we::advanced::MovingCaster` to the mesh.
 - Lights on cluster meshes: directional (moon), `SpotLight` and `PointLight` shadows all work (cluster meshes cast
   into and receive them like `Mesh3d`). A lamp in a room: `PointLight { shadow_maps_enabled: true, range: 8.0, .. }`
   (keep `range` tight: casters are culled to it). The profile budgets them: knob `point_shadows` = how many of the
@@ -2881,3 +2884,27 @@ KTX2-ридером Bevy. В wasm транскодера нет (0 байт к �
 16 бит на диапазон высот (< 0,6 мм на 36 м рельефа B2). Фасад переводит узлы в мир трансформом рельефа
 и строит из них `Heightfield` той же стороны. Нет файла (ассеты до 0026) — прежний путь: рельеф
 закрепляется (`ClusterStreaming::pin`) и сетка строится из его точного уровня.
+
+# Part 5. docs/formats/wegi.md (file format)
+
+## `.wegi` (version 1): baked indirect light of one room
+
+Read by `crates/we-clusters-bevy/src/baked.rs`; decision [0037](../decisions/0037-baked-light.md). Written by an offline
+path tracer; a working Blender (Cycles) script is `tools/light.py` of the game https://github.com/maxdevdoc/holodets.
+Little-endian, no padding, nothing after the last block.
+
+| field | type | meaning |
+|---|---|---|
+| magic, version | `"WEGI"`, u32 = 1 | |
+| min, max | 2 × 3 f32 | the box the grid covers, world space |
+| eye | 3 f32 | where the cubemap was taken |
+| mean | f32 | mean luminance of the six irradiance values at `eye` |
+| grid | 3 u32 | probes per axis, 2..=256; probe `i` sits at `min + (i + 0.5) / grid · (max − min)` |
+| face, mips, small | 3 u32 | cubemap face (power of two, ≤ 1024), its mip count, diffuse cubemap face (≤ 64) |
+| irradiance | 6 · x·y·z texels | blocks for surfaces facing +x −x +y −y +z −z; inside a block x runs fastest, then y, then z |
+| specular | per face, all its mips | faces +x −x +y −y +z −z, GGX-prefiltered: mip `m` = perceptual roughness `m / (mips − 1)` |
+| diffuse | 6 · small² texels | irradiance at `eye` as a cubemap, for Bevy's `EnvironmentMapLight` |
+
+Texels are `Rgb9e5Ufloat` (u32). Irradiance is stored divided by π (what a white diffuse surface would show); all
+values are in the scene's light units before exposure (cd/m² when lights are in lumens). Cubemap faces follow Bevy:
+left-handed, sampled with a flipped z.

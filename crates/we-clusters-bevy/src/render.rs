@@ -119,7 +119,7 @@ const ARGS_DRAW: u64 = 32;
 const ARGS_DRAW_IMPOSTORS: u64 = 48;
 const MAX_CASCADES: usize = 4;
 const MAX_POINT_LIGHTS: usize = 8;
-const LIGHTS_BYTES: u64 = 32 + MAX_CASCADES as u64 * 80 + MAX_POINT_LIGHTS as u64 * 128;
+const LIGHTS_BYTES: u64 = 32 + 64 + MAX_CASCADES as u64 * 80 + MAX_POINT_LIGHTS as u64 * 128;
 const WORKGROUP: u32 = 64;
 const READBACK_RING: usize = 3;
 /// Readback layout: 8 × u64 GPU timestamps (select begin/end, draw begin/end; occlusion culling: pyramid build
@@ -336,6 +336,8 @@ struct Extracted {
     materials: Vec<[Vec4; 4]>,
     settings: ClusterSettings,
     ambient: Vec3, // color * brightness
+    /// Baked indirect light: the shader's four vectors (w of the first = strength before exposure), grid, cubemap.
+    baked: Option<([Vec4; 4], AssetId<Image>, AssetId<Image>)>,
     atlases: HashMap<AssetId<WeclAsset>, (AssetId<Image>, AssetId<Image>)>,
     /// `ClusterLodScale` of cameras, by render entity.
     lod_scales: HashMap<Entity, f32>,
@@ -389,12 +391,14 @@ fn extract_clusters(
             &InheritedVisibility,
             Option<&ClusterMaterial>,
             Has<NotShadowCaster>,
+            Has<crate::MovingCaster>,
             Has<NotShadowReceiver>,
         )>,
     >,
     assets: Extract<Res<Assets<WeclAsset>>>,
     settings: Extract<Res<ClusterSettings>>,
     ambient: Extract<Option<Res<GlobalAmbientLight>>>,
+    baked: Extract<(Option<Res<crate::BakedLight>>, Res<Assets<crate::BakedLightAsset>>)>,
     atlases: Extract<Res<ImpostorAtlases>>,
     asset_mats: Extract<Res<AssetMaterials>>,
     lod_scales: Extract<Query<(&bevy::render::sync_world::RenderEntity, &ClusterLodScale)>>,
@@ -411,14 +415,14 @@ fn extract_clusters(
         ex.moved.retain(|_, f| frame - *f < DYNAMIC_FRAMES);
     }
     let mut static_hash = 0u64;
-    for (entity, mesh, gt, vis, mat, no_cast, no_receive) in &q {
+    for (entity, mesh, gt, vis, mat, no_cast, movable, no_receive) in &q {
         if !vis.get() {
             continue;
         }
         if gt.is_changed() && !gt.is_added() {
             ex.moved.insert(entity, frame);
         }
-        let dynamic = ex.moved.get(&entity).is_some_and(|f| frame - *f < DYNAMIC_FRAMES);
+        let dynamic = movable || ex.moved.get(&entity).is_some_and(|f| frame - *f < DYNAMIC_FRAMES);
         let Some(a) = assets.get(&mesh.0) else { continue };
         let table = a.materials.as_ref().filter(|_| mat.is_none_or(|m| m.from_asset));
         // Slot records (+ batch-level properties) of this instance.
@@ -515,6 +519,12 @@ fn extract_clusters(
     ex.materials = materials;
     ex.settings = settings.clone();
     ex.ambient = ambient.as_ref().map(|a| a.color.to_linear().to_vec3() * a.brightness).unwrap_or(Vec3::splat(80.0));
+    let (light, files) = &*baked;
+    ex.baked = light.as_ref().and_then(|l| {
+        let a = files.get(&l.asset)?;
+        let v = [a.min.extend(l.intensity), (a.max - a.min).extend((a.mips - 1) as f32), a.grid.as_vec3().extend(0.0), a.eye.extend(l.reflections / a.mean.max(1e-6))];
+        Some((v, a.irradiance.id(), a.specular.id()))
+    });
 }
 
 // ---------------------------------------------------------------- GPU state
@@ -637,6 +647,9 @@ struct BatchGpu {
     atlas_key: u64,
     dispatch: UVec2,
     stats_slot: Option<u32>,
+    /// Point light: bit per face slot some instance of the batch reaches (all ones for other views). Faces nothing
+    /// moving reaches are not drawn: a face pass with its indirect draws costs ~1.5 ms on Mac Chrome.
+    faces: u8,
 }
 
 struct ViewGpu {
@@ -871,6 +884,9 @@ fn create_pipelines(device: &RenderDevice, queue: &RenderQueue) -> Pipelines {
             texture_entry(3, TextureSampleType::Float { filterable: true }, TextureViewDimension::D3),
             sampler_entry(4, SamplerBindingType::Filtering),
             texture_entry(5, TextureSampleType::Depth, TextureViewDimension::D2Array),
+            texture_entry(6, TextureSampleType::Float { filterable: true }, TextureViewDimension::D3),
+            texture_entry(7, TextureSampleType::Float { filterable: true }, TextureViewDimension::Cube),
+            sampler_entry(8, SamplerBindingType::Filtering),
         ],
     );
     let atlas_layout = device.create_bind_group_layout(
@@ -1611,6 +1627,11 @@ fn prepare_clusters(
                 }
             }
         }
+        // Baked light counts once both textures are on the GPU; until then the flat ambient light stays.
+        let baked = ex.baked.as_ref().and_then(|(v, grid, cube)| Some((v, gpu_images.get(*grid)?, gpu_images.get(*cube)?)));
+        for (i, v) in baked.map_or([Vec4::ZERO; 4], |b| *b.0).into_iter().enumerate() {
+            lb.v4(if i == 0 { v.truncate().extend(v.w * exposure) } else { v });
+        }
         debug_assert_eq!(lb.0.len() as u64, LIGHTS_BYTES);
         let lu = vg.lights_uniform.get_or_insert_with(|| {
             device.create_buffer(&BufferDescriptor {
@@ -1643,6 +1664,9 @@ fn prepare_clusters(
                 BindGroupEntry { binding: 3, resource: BindingResource::TextureView(&lut.texture_view) },
                 BindGroupEntry { binding: 4, resource: BindingResource::Sampler(&lut.sampler) },
                 BindGroupEntry { binding: 5, resource: BindingResource::TextureView(point_tex) },
+                BindGroupEntry { binding: 6, resource: BindingResource::TextureView(baked.map_or(&fallback_image.d3.texture_view, |b| &b.1.texture_view)) },
+                BindGroupEntry { binding: 7, resource: BindingResource::TextureView(baked.map_or(&fallback_image.cube.texture_view, |b| &b.2.texture_view)) },
+                BindGroupEntry { binding: 8, resource: BindingResource::Sampler(baked.map_or(&fallback_image.cube.sampler, |b| &b.2.sampler)) },
             ],
         ));
         views.push((Target::View(entity), ViewKind::Main, planes, Casters::All));
@@ -1932,6 +1956,10 @@ fn prepare_clusters(
         vg.order.clear();
         let shadow = kind != ViewKind::Main;
         let mirror = vg.invert;
+        let face_planes: Vec<[Vec4; 6]> = match target {
+            Target::View(e) => faces.get(e).map_or(vec![], |f| f.iter().map(|f| shadow_views.get(*f).map_or([Vec4::W; 6], |(_, v, _)| frustum_planes(&clip_from_world(v)))).collect()),
+            Target::Cache(..) => vec![],
+        };
         for (key, instances) in &ex.batches {
             let Some(gpu) = gpu_assets.get(key.asset) else { continue };
             let visible: Vec<&InstanceCpu> = instances
@@ -2165,6 +2193,9 @@ fn prepare_clusters(
             }
             bg.dispatch = UVec2::new(gpu.cluster_count.div_ceil(WORKGROUP), n as u32);
             bg.stats_slot = Some(slot);
+            bg.faces = face_planes.iter().enumerate().fold(if face_planes.is_empty() { !0 } else { 0 }, |m, (i, f)| {
+                m | (visible.iter().any(|v| f.iter().all(|p| p.truncate().dot(v.sphere.truncate()) + p.w >= -v.sphere.w)) as u8) << i
+            });
             slot += 1;
             meta.slots.push(((did, *key), if shadow { SlotKind::Shadow } else if mirror { SlotKind::Mirror } else if vg.hiz_on { SlotKind::MainHiz } else { SlotKind::Main }));
             vg.order.push(*key);
@@ -2264,6 +2295,7 @@ fn new_batch(device: &RenderDevice) -> BatchGpu {
         atlas_key: 0,
         dispatch: UVec2::ZERO,
         stats_slot: None,
+        faces: !0,
     }
 }
 
@@ -2521,6 +2553,9 @@ fn encode_draws<'a>(pass: &mut TrackedRenderPass<'a>, p: &'a Pipelines, vg: &'a 
     }
     for key in &vg.order {
         let b = &vg.batches[key];
+        if b.faces >> face & 1 == 0 {
+            continue;
+        }
         let (Some(bg), Some(mbg)) = (draw_bg(b), b.material_bg.as_ref()) else { continue };
         let k = if shadow {
             DrawKey::Shadow { double_sided: key.double_sided, indexed: vg.indexed, masked: key.masked, triplanar: key.triplanar }
@@ -2557,6 +2592,9 @@ fn encode_draws<'a>(pass: &mut TrackedRenderPass<'a>, p: &'a Pipelines, vg: &'a 
     for key in &vg.order {
         let b = &vg.batches[key];
         let (Some(bg), Some(abg), Some(mbg)) = (draw_bg(b), b.atlas_bg.as_ref(), b.material_bg.as_ref()) else { continue };
+        if b.faces >> face & 1 == 0 {
+            continue;
+        }
         pass.set_render_pipeline(pipe);
         pass.set_bind_group(0, bg, &[]);
         if shadow {
@@ -2687,7 +2725,7 @@ fn cluster_shadow_pass(
             }
             encode_select_many(&mut ctx, p, &batch, None);
         }
-        {
+        if vg.order.iter().any(|k| vg.batches[k].faces >> face & 1 != 0) {
             let mut pass = ctx.begin_tracked_render_pass(RenderPassDescriptor {
                 label: Some("we_clusters_shadow"),
                 color_attachments: &[],
