@@ -41,7 +41,7 @@ the repository is ~500k tokens of Rust and ~150k tokens of docs.
 | `we` | # we — 3D games for the web (WebGPU PWA) written by agents | 8085 |
 | `we-cli` | `we`: build, serve and run the engine on real targets; every result is JSON, every failure a `WE-xxxx` code | 6885 |
 | `we-cluster` | `we-cluster`: offline cluster LOD DAG builder ("Nanite-lite" for WebGPU without 64-bit atomics) | 8492 |
-| `we-clusters-bevy` | `we-clusters-bevy`: GPU cluster LOD ("Nanite-lite") runtime for Bevy 0.20 on WebGPU. | 5916 |
+| `we-clusters-bevy` | `we-clusters-bevy`: GPU cluster LOD ("Nanite-lite") runtime for Bevy 0.20 on WebGPU. | 6090 |
 | `we-compat` | Browser compatibility layer of `we`. | 1330 |
 | `we-doc-examples` | Goal C9 ("all examples are tests"): the ```rust blocks of llms.txt and docs/agent-guide.md and the `we new` | 68 |
 | `we-light` | `we-light`: night lighting that looks good and fits a phone (week 6). | 4443 |
@@ -130,6 +130,7 @@ Open a file from this list at the part you need (`grep -n 'fn name'`, then read 
 | `src/shadow_cache.rs` | 217 | Cached shadow maps, main-world half: cache-friendly directional cascades. |
 | `src/heightgrid.rs` | 186 | Terrain height grid and its `.wehf` file (decision 0026). Shared, like `wecl_layout.rs`, by the offline builder |
 | `src/texture.rs` | 184 | `.wetex` loader: a tiny text manifest (written by `we-cluster tex/texgen/build`) listing the same |
+| `src/baked.rs` | 174 | Baked indirect light of a room (`.wegi`, docs/formats/wegi.md): an irradiance grid (ambient cubes) and one |
 
 ### we-compat (+1 smaller files)
 
@@ -266,3 +267,4 @@ The title is the conclusion. Read a record only when you change what it decided.
 - `0034` The polygon benchmark is a fractal; the walker benchmark and the demo game are gone (1k tokens)
 - `0035` The player walks on solid bodies: floors, stairs, bridges, lifts; zones, rays and impacts (1k tokens)
 - `0036` Interface, sound files and saves belong to the page (1k tokens)
+- `0037` Baked indirect light for rooms (1k tokens)
