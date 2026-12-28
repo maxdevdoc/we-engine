@@ -26,8 +26,12 @@ scene-ready. "Uneven" = neighbouring frames that differ by 8 ms or more.
 | every 8th 1, 2 | on | 32 %, 32 % | 26 %, 29 % |
 | resting + `FramePace::Auto` 1, 2 | on | 4 %, 6 % | (30 fps most of the time) |
 
+Three more runs on the same hot phone, counted from 20 s after scene-ready: `pace=half` 1.7 % and 2.1 % uneven, auto 12 %
+(it went to 30 fps after 56 s and tried 60 for 35 s in between). In two of the three the governor still lowered the
+resolution to 414x750: the half rate and rare timing do not keep a hot phone at full resolution every time.
+
 ## Not explained
 A burst of 100-280 ms frames lasts about 2 s, 58-75 s after scene-ready, in most long runs at the full rate, with timing or
-without. Scripts, uploads and new resources are ordinary in those frames, the CPU is slower too. It did not come in
-two runs held at 30 fps from the start, nor in a light scene (`spikes/ocean`). A clock step of the phone after a
-minute of full load would fit; not proven.
+without. Scripts, uploads and new resources are ordinary in those frames, the CPU is slower too. Of four runs held at
+30 fps from the start one had it, later (113 s); a light scene (`spikes/ocean`) did not. A clock step of the phone
+after a time of full load would fit; not proven.
