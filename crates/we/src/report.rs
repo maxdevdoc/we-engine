@@ -300,6 +300,10 @@ pub(crate) fn bridge_lod(lod: Res<ClusterLodThreshold>, mut s: ResMut<ClusterSet
         if let Some(v) = cfg.get("clusterdbg").and_then(|v| v.parse().ok()) {
             s.debug_flags = v;
         }
+        // `?cards=0`: far models stay meshes (A/B of the model cards, decision 0039)
+        if cfg.get("cards").as_deref() == Some("0") {
+            s.impostors = false;
+        }
         // `?shadowcache=0`: draw every shadow caster every frame (A/B of the cached shadow maps);
         // `?shadowpad=0.2`: padding of the stable cascades
         if cfg.get("shadowcache").as_deref() == Some("0") {

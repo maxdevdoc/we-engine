@@ -12,6 +12,7 @@
 //! vertices / indices) are ordered coarse → fine, so a file prefix holds the coarsest levels.
 
 use crate::dag::{ClusterDag, LodBounds};
+use crate::card::{CardInfo, KIND_MODEL_CARD, OUTLINE_WORDS};
 use crate::impostor::ImpostorLayout;
 use crate::mesh::SourceMesh;
 
@@ -170,6 +171,8 @@ pub struct ImpostorInfo {
     /// Atlas file names, relative to the `.wecl` file's directory.
     pub albedo_name: String,
     pub normal_name: String,
+    /// Kind 2: the pictures show the whole model; no cluster of its own ([`crate::card`]).
+    pub card: Option<CardInfo>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -407,6 +410,7 @@ pub fn encode(mesh: &SourceMesh, dag: &ClusterDag) -> Result<Vec<u8>, String> {
             cluster_count: count,
             albedo_name: b.albedo_name.clone(),
             normal_name: b.normal_name.clone(),
+            card: dag.card.clone(),
         })
     });
 
@@ -564,12 +568,22 @@ fn encode_impostor(info: &ImpostorInfo) -> Vec<u8> {
     for v in [l.centre[0], l.centre[1], l.centre[2], l.radius] {
         w.f32(v);
     }
-    for _ in 0..4 {
-        w.u32(0);
-    }
+    let c = info.card.clone().unwrap_or_default();
+    w.f32(c.error);
+    w.f32(c.px_limit);
+    w.u32(c.outline.len() as u32);
+    w.u32(c.slot);
     debug_assert_eq!(w.0.len(), IMPOSTOR_HEAD_BYTES);
     put_str(&mut w, &info.albedo_name);
     put_str(&mut w, &info.normal_name);
+    if info.card.is_some() {
+        for v in [c.roughness, c.metallic, c.reflectance, c.reach, c.emissive[0], c.emissive[1], c.emissive[2]] {
+            w.f32(v);
+        }
+        for v in &c.outline {
+            w.u32(*v);
+        }
+    }
     w.0
 }
 
@@ -607,10 +621,12 @@ fn decode_impostor(bytes: &[u8]) -> Result<ImpostorInfo, String> {
     let (kind, grid, tile, aw, ah, cluster_first, cluster_count, _) = (r.u32()?, r.u32()?, r.u32()?, r.u32()?, r.u32()?, r.u32()?, r.u32()?, r.u32()?);
     let centre = r.f3()?;
     let radius = r.f32()?;
-    for _ in 0..4 {
-        r.u32()?;
+    let (error, px_limit, words, slot) = (r.f32()?, r.f32()?, r.u32()?, r.u32()?);
+    let whole = kind == KIND_MODEL_CARD;
+    if whole && words as usize != (grid * grid) as usize * OUTLINE_WORDS {
+        return Err(format!("card outline: {words} words for a {grid}x{grid} grid"));
     }
-    if kind != crate::impostor::KIND_HEMI_OCTAHEDRAL || aw != grid * tile || ah != aw {
+    if (kind != crate::impostor::KIND_HEMI_OCTAHEDRAL && !whole) || aw != grid * tile || ah != aw {
         return Err(format!("unsupported impostor (kind {kind}, grid {grid}, tile {tile}, atlas {aw}x{ah})"));
     }
     let get_str = |r: &mut R| -> Result<String, String> {
@@ -622,7 +638,14 @@ fn decode_impostor(bytes: &[u8]) -> Result<ImpostorInfo, String> {
     let albedo_name = get_str(&mut r)?;
     let normal_name = get_str(&mut r)?;
     let layout = ImpostorLayout { kind, grid, tile, centre, radius };
-    Ok(ImpostorInfo { layout, cluster_first, cluster_count, albedo_name, normal_name })
+    let card = if whole {
+        let (roughness, metallic, reflectance, reach, emissive) = (r.f32()?, r.f32()?, r.f32()?, r.f32()?, r.f3()?);
+        let outline = (0..words).map(|_| r.u32()).collect::<Result<_, _>>()?;
+        Some(CardInfo { error, px_limit, slot, roughness, metallic, reflectance, reach, emissive, outline })
+    } else {
+        None
+    };
+    Ok(ImpostorInfo { layout, cluster_first, cluster_count, albedo_name, normal_name, card })
 }
 
 // ------------------------------------------------------------------ decoding

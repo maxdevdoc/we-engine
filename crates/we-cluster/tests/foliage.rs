@@ -11,6 +11,13 @@ use we_cluster::mesh::{add, cross, length, normalize_or, scale, sub};
 use we_cluster::procgen::{Kind, Rng, generate};
 use we_cluster::{BuildOptions, ClusterDag, SourceMesh, build_wecl, gltf_io};
 
+/// The impostor of the crown alone (no card of the whole model, `tests/card.rs`).
+fn crown_only() -> BuildOptions {
+    let mut o = BuildOptions::default();
+    o.card.enabled = false;
+    o
+}
+
 fn build(kind: Kind, tris: usize, opts: &BuildOptions) -> (SourceMesh, WeclFile, ClusterDag) {
     let mut mesh = generate(kind, tris, 7);
     let (bytes, dag) = build_wecl(&mut mesh, opts).unwrap();
@@ -101,7 +108,7 @@ fn gltf_names_and_extras_force_foliage() {
 
 #[test]
 fn thinning_preserves_area_and_halves_cards() {
-    let (_, f, dag) = build(Kind::Tree, 100_000, &BuildOptions::default());
+    let (_, f, dag) = build(Kind::Tree, 100_000, &crown_only());
     let st = dag.foliage_stats.as_ref().expect("tree has a foliage branch");
     assert_eq!(f.header.foliage_triangles as usize, st.triangles);
     assert!(st.levels.len() >= 3, "thinning levels: {:?}", st.levels);
@@ -135,7 +142,7 @@ fn thinning_preserves_area_and_halves_cards() {
 
 #[test]
 fn foliage_cut_is_consistent_and_streams() {
-    let (_, f, _) = build(Kind::Tree, 60_000, &BuildOptions::default());
+    let (_, f, _) = build(Kind::Tree, 60_000, &crown_only());
     let b = f.header.bounds;
     let c = [b[0], b[1], b[2]];
     let mut rng = Rng::new(9);
@@ -167,7 +174,7 @@ fn foliage_cut_is_consistent_and_streams() {
 fn tree_triangles_fall_with_distance() {
     // The benchmark criterion (decision 0006): beyond ~4 R every doubling of the distance at least
     // halves the triangles; far away only the roots (trunk root + one impostor quad) are drawn.
-    let (_, f, _) = build(Kind::Tree, 300_000, &BuildOptions::default());
+    let (_, f, _) = build(Kind::Tree, 300_000, &crown_only());
     let b = f.header.bounds;
     let dir = normalize_or([0.35, 0.55, 1.0], [0.0, 0.0, 1.0]);
     let tris_at = |d: f32| {
@@ -190,7 +197,7 @@ fn tree_triangles_fall_with_distance() {
 fn every_card_level_keeps_coverage() {
     // Orthographic coverage of each full foliage level vs the source cards, from several directions,
     // at a resolution where a source card is ~1 px: within 5 % on all levels the cut can select.
-    let (_, f, _) = build(Kind::Tree, 200_000, &BuildOptions::default());
+    let (_, f, _) = build(Kind::Tree, 200_000, &crown_only());
     let top = f.clusters.iter().filter(|c| c.flags & 3 == FLAG_FOLIAGE).map(|c| c.level).max().unwrap();
     let info = f.impostor.as_ref().unwrap();
     let (centre, radius) = (info.layout.centre, info.layout.radius);
@@ -210,7 +217,7 @@ fn every_card_level_keeps_coverage() {
 
 #[test]
 fn impostor_atlas_matches_canopy_coverage() {
-    let (_, f, dag) = build(Kind::Tree, 100_000, &BuildOptions::default());
+    let (_, f, dag) = build(Kind::Tree, 100_000, &crown_only());
     let bake = dag.impostor.as_ref().unwrap();
     let l = &bake.layout;
     assert_eq!(bake.albedo.len() as u32, l.atlas_size() * l.atlas_size() * 4);
@@ -249,19 +256,19 @@ fn impostor_atlas_matches_canopy_coverage() {
 fn wecl_v1_without_foliage_v2_with() {
     // Rock: no foliage → byte-identical to the v1 builder path (version 1, 128-byte header).
     let mut rock = generate(Kind::Rock, 20_000, 2);
-    let (bytes, _) = build_wecl(&mut rock, &BuildOptions::default()).unwrap();
+    let (bytes, _) = build_wecl(&mut rock, &crown_only()).unwrap();
     let f = WeclFile::parse(&bytes).unwrap();
     assert_eq!((f.header.version, f.header.header_bytes as usize, f.header.levels_offset as usize), (1, HEADER_BYTES, HEADER_BYTES));
     assert!(f.impostor.is_none() && f.clusters.iter().all(|c| c.flags == 0));
     let mut rock2 = generate(Kind::Rock, 20_000, 2);
     rock2.remove_degenerate();
     rock2.ensure_normals();
-    let dag = we_cluster::build_dag(&rock2, &BuildOptions::default()).unwrap();
+    let dag = we_cluster::build_dag(&rock2, &crown_only()).unwrap();
     assert_eq!(we_cluster::format::encode(&rock2, &dag).unwrap(), bytes);
 
     // Tree: v3 (material slots per cluster: 0 bark, 1 leaf cards; no attribute section) with an impostor
     // section that round-trips; without slots v2; foliage off and no slots → v1 again.
-    let (_, t, dag) = build(Kind::Tree, 30_000, &BuildOptions::default());
+    let (_, t, dag) = build(Kind::Tree, 30_000, &crown_only());
     assert_eq!((t.header.version, t.header.header_bytes as usize), (3, HEADER_BYTES_V2));
     assert!(t.header.flags & FLAG_CLUSTER_SLOTS != 0 && t.attr_words.is_empty());
     let slot = |c: &we_cluster::format::ClusterRecord| c.flags >> CLUSTER_SLOT_SHIFT;
@@ -269,13 +276,13 @@ fn wecl_v1_without_foliage_v2_with() {
     assert!(t.clusters.iter().filter(|c| c.flags & (FLAG_FOLIAGE | FLAG_IMPOSTOR) == 0).all(|c| slot(c) == 0));
     let mut plain = generate(Kind::Tree, 30_000, 7);
     plain.slots.clear();
-    let (pb, _) = build_wecl(&mut plain, &BuildOptions::default()).unwrap();
+    let (pb, _) = build_wecl(&mut plain, &crown_only()).unwrap();
     assert_eq!(WeclFile::parse(&pb).unwrap().header.version, 2);
     let info = t.impostor.as_ref().unwrap();
     assert_eq!(info.layout, dag.impostor.as_ref().unwrap().layout);
     assert!(info.albedo_name.ends_with(".albedo.wetex") && info.normal_name.ends_with(".normal.wetex"));
     assert_eq!(t.header.source_vertices as usize, generate(Kind::Tree, 30_000, 7).vertex_count());
-    let mut no = BuildOptions::default();
+    let mut no = crown_only();
     no.foliage.enabled = false;
     let mut plain = generate(Kind::Tree, 30_000, 7);
     plain.slots.clear();
@@ -289,7 +296,7 @@ fn wecl_v1_without_foliage_v2_with() {
 
     // A corrupted impostor section is rejected, a truncated file too.
     let mut tree = generate(Kind::Tree, 30_000, 7);
-    let (mut bytes, _) = build_wecl(&mut tree, &BuildOptions::default()).unwrap();
+    let (mut bytes, _) = build_wecl(&mut tree, &crown_only()).unwrap();
     let off = t.header.impostor_offset as usize;
     bytes[off..off + 4].copy_from_slice(&99u32.to_le_bytes());
     assert!(WeclFile::parse(&bytes).is_err());
@@ -328,11 +335,11 @@ fn grass_patch() -> SourceMesh {
 #[test]
 fn grass_blades_thin_to_wider_single_triangles() {
     // Default foliage: blades are long relative to the patch, `max_card_radius` stops at once (one level).
-    let (_, dag) = build_wecl(&mut grass_patch(), &BuildOptions::default()).unwrap();
+    let (_, dag) = build_wecl(&mut grass_patch(), &crown_only()).unwrap();
     assert_eq!(dag.foliage_stats.as_ref().unwrap().levels.len(), 1);
     // Blade mode (`--grass`): halves per level, total blade area kept, coarse levels are 1 triangle per blade,
     // heights unchanged (the patch does not grow taller), no impostor.
-    let mut o = BuildOptions::default();
+    let mut o = crown_only();
     o.foliage.blades = true;
     o.foliage.impostor = false;
     let src = grass_patch();

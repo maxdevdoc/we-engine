@@ -105,6 +105,24 @@ pub struct WeclImpostor {
     /// PNG paths relative to the `.wecl` file: rgba = (1, 1, 1, coverage) and (normal * 0.5 + 0.5, depth).
     pub albedo_name: String,
     pub normal_name: String,
+    /// Kind 2 (decision 0039): the pictures show the whole model in its own colours.
+    pub card: Option<WeclCard>,
+}
+
+/// The far picture of a whole model: when it replaces the mesh, its average surface and its outline.
+#[derive(Clone, Debug, Default)]
+pub struct WeclCard {
+    /// Mesh units; projected like a cluster error against the LOD threshold, at most `px_limit` pixels (0 = no limit).
+    pub error: f32,
+    pub px_limit: f32,
+    pub roughness: f32,
+    pub metallic: f32,
+    pub reflectance: f32,
+    /// The card stands this far in front of the centre (mesh units, towards the viewer).
+    pub reach: f32,
+    pub emissive: Vec3,
+    /// 5 words per frame: bytes `top, bottom, left[9], right[9]` in 1/255 of the frame side.
+    pub outline: Vec<u32>,
 }
 
 /// One LOD level (coarse → fine order in the file).
@@ -303,7 +321,9 @@ impl WeclAsset {
         };
         // Impostor slot: from the impostor cluster (flags bits 2..7) or its first vertex's attribute word.
         let mut impostor_slot = 0;
-        if let Some(imp) = &impostor
+        if impostor.as_ref().is_some_and(|i| i.card.is_some()) {
+            impostor_slot = word(b, h.impostor_offset as usize / 4 + 15);
+        } else if let Some(imp) = &impostor
             && imp.cluster_first < h.cluster_count
         {
             let cw = h.clusters_offset as usize / 4 + imp.cluster_first as usize * CLUSTER_WORDS;
@@ -493,7 +513,24 @@ fn parse_impostor(s: &[u8]) -> Result<WeclImpostor, WeclError> {
     };
     i.albedo_name = name()?;
     i.normal_name = name()?;
-    if i.kind != 1 || i.grid < 2 || i.tile == 0 || i.radius <= 0.0 {
+    if i.kind == 2 {
+        let (at, n) = (o / 4, word(s, 14) as usize);
+        if n != (i.grid * i.grid) as usize * 5 || s.len() < (at + 7 + n) * 4 {
+            return Err(WeclError(format!("impostor: bad card outline ({n} words, grid {})", i.grid)));
+        }
+        let f = |k: usize| fword(s, at + k);
+        i.card = Some(WeclCard {
+            error: fword(s, 12),
+            px_limit: fword(s, 13),
+            roughness: f(0),
+            metallic: f(1),
+            reflectance: f(2),
+            reach: f(3),
+            emissive: Vec3::new(f(4), f(5), f(6)),
+            outline: (0..n).map(|k| word(s, at + 7 + k)).collect(),
+        });
+    }
+    if !(1..=2).contains(&i.kind) || i.grid < 2 || i.tile == 0 || i.radius <= 0.0 {
         return Err(WeclError(format!("impostor: unsupported kind {} / grid {} / tile {}", i.kind, i.grid, i.tile)));
     }
     Ok(i)
