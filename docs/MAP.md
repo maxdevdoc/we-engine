@@ -38,7 +38,7 @@ the repository is ~500k tokens of Rust and ~150k tokens of docs.
 
 | crate | what it is | lines of Rust |
 |---|---|---|
-| `we` | # we — 3D games for the web (WebGPU PWA) written by agents | 8539 |
+| `we` | # we — 3D games for the web (WebGPU PWA) written by agents | 8545 |
 | `we-cli` | `we`: build, serve and run the engine on real targets; every result is JSON, every failure a `WE-xxxx` code | 6885 |
 | `we-cluster` | `we-cluster`: offline cluster LOD DAG builder ("Nanite-lite" for WebGPU without 64-bit atomics) | 9214 |
 | `we-clusters-bevy` | `we-clusters-bevy`: GPU cluster LOD ("Nanite-lite") runtime for Bevy 0.20 on WebGPU. | 6227 |
@@ -48,7 +48,7 @@ the repository is ~500k tokens of Rust and ~150k tokens of docs.
 | `we-mcp` | we-mcp: MCP server over stdio (newline-delimited JSON-RPC 2.0). Hand-written: initialize, ping, | 358 |
 | `we-physics` | # we-physics — materials and physics for agent-written games | 3096 |
 | `we-probes` | `we-probes`: a memoized lighting cache for WebGPU (no hardware ray tracing) and the reflective surfaces that | 2307 |
-| `we-quality` | `we-quality` — engine layer L3: device profiles, budgets, GPU timing, the quality governor and the | 5792 |
+| `we-quality` | `we-quality` — engine layer L3: device profiles, budgets, GPU timing, the quality governor and the | 5834 |
 | `we-snapshot` | `we-snapshot`: frame snapshots and perceptual comparison for the `we` engine. | 746 |
 
 ## Files of 150 lines and more
@@ -65,7 +65,7 @@ Open a file from this list at the part you need (`grep -n 'fn name'`, then read 
 | `src/snapshot.rs` | 487 | Named camera poses: deterministic snapshots (`?pose=x&snapshot=1`, used by `we snapshot`), pinned views |
 | `src/web.rs` | 484 | Page bridge. On wasm the probe lives in a wasm-bindgen `inline_js` module: it is imported (and its top level |
 | `src/ui.rs` | 480 | The game's interface: text, bars, messages, menus, inventory, the game's own keys and touch buttons ([`Ui`], |
-| `src/lib.rs` | 439 | # we — 3D games for the web (WebGPU PWA) written by agents |
+| `src/lib.rs` | 445 | # we — 3D games for the web (WebGPU PWA) written by agents |
 | `src/world.rs` | 428 | Scene helpers: terrain heightfield, scattering, colliders, night atmosphere (fog + ambient), moonlight. |
 | `src/third_person.rs` | 408 | Third-person player: [`ThirdPerson`] next to a [`Walker`] turns the first-person walker into a body you see |
 | `src/walker.rs` | 397 | First-person walker: desktop WASD + mouse look (pointer lock on click), Shift run, F flashlight; |
@@ -196,11 +196,11 @@ Open a file from this list at the part you need (`grep -n 'fn name'`, then read 
 | `src/profile_report.rs` | 859 | Profile report ("quality compiler report"): what the engine substitutes on a device profile compared with |
 | `src/governor.rs` | 753 | Quality governor: keeps p95 GPU frame time under the profile budget by walking the profile's degrade ladder. |
 | `src/profile.rs` | 718 | Device profiles: budgets, knob ranges and the degrade ladder, as RON data files in `profiles/`. |
-| `src/plugin.rs` | 605 | Bevy runtime of the quality layer: GPU timing → rolling stats → governor → knobs applied to the scene. |
+| `src/plugin.rs` | 642 | Bevy runtime of the quality layer: GPU timing → rolling stats → governor → knobs applied to the scene. |
 | `tests/governor_sim.rs` | 541 | Governor against a simulated GPU: ms = (base + k·pixels·msaa + m·triangles + shadows + fog·pixels) · load |
 | `src/upscale.rs` | 513 | Temporal upscaling (`upscale: taa` knob): the [`ScaledCamera`](crate::plugin::ScaledCamera) renders at the |
 | `src/budget.rs` | 463 | Budget check: run report + dist sizes vs a device profile -> pass/fail per budget with `WE-05xx` codes. |
-| `src/gpu_timing.rs` | 452 | Whole-frame GPU time from timestamp queries, without blocking (works on WebGPU, Metal, Vulkan, DX12). |
+| `src/gpu_timing.rs` | 457 | Whole-frame GPU time from timestamp queries, without blocking (works on WebGPU, Metal, Vulkan, DX12). |
 | `src/physics.rs` | 321 | Physics budget and governor: CPU milliseconds of the physics step per frame vs the profile's |
 | `src/taa.wgsl` | 271 | Temporal upscaling (TAAU) for `upscale: taa`: the 3D camera renders at the internal resolution with a |
 | `src/blit.rs` | 177 | Bilinear present of an image onto a 2D camera's target: the upscale pass of `upscale = off` and the snapshot |
@@ -277,3 +277,4 @@ The title is the conclusion. Read a record only when you change what it decided.
 - `0038` A film look in one line, wet ground (1k tokens)
 - `0039` Far models are pictures (model cards), by default (1k tokens)
 - `0040` A hot phone draws at an even 30 fps instead of an uneven 60 (1k tokens)
+- `0041` A player's phone times the GPU rarely once quality has settled (1k tokens)

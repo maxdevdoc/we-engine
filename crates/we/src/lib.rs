@@ -224,6 +224,12 @@ impl PluginGroup for WePlugins {
         if let Some(n) = cfg.get("gpuevery").and_then(|v| v.parse::<u32>().ok()) {
             quality.gpu_timing_every = n.max(1);
         }
+        // A player's phone times few frames once the quality has settled; a measuring run (`?run=`) keeps the samples
+        // it reports, unless `?gpurest=1` asks for what the player gets.
+        quality.gpu_timing_rests = match cfg.get("gpurest").as_deref() {
+            Some(v) => v != "0",
+            None => cfg.run.is_none() && cfg.get("gpuevery").is_none(),
+        };
         let assets = self.assets.clone().unwrap_or_else(default_asset_dir);
         // physics knobs from the same profile; governor off for deterministic snapshots, `?physlevel=N` pins
         #[cfg(feature = "physics")]

@@ -56,6 +56,8 @@ pub struct GpuShared {
     /// Knob epoch (`Governor::epoch`), written by the main world after every governor step; each timed frame
     /// records the value it saw, so the governor can drop samples rendered with the previous knobs.
     pub epoch: u64,
+    /// The knobs have not changed for a while: time [`REST`] times fewer frames (written by the main world).
+    pub rest: bool,
     /// Timestamp pairs that were zero/non-monotonic.
     pub invalid: u32,
     pub status: GpuStatus,
@@ -258,6 +260,9 @@ impl Inner {
     }
 }
 
+/// How many times rarer frames are timed while the quality rests (ADR 0041).
+pub const REST: u32 = 8;
+
 /// Time only every N-th frame (profile `gpu_timing_every`, `?gpuevery=`). iOS Safari does not overlap a frame that
 /// writes timestamp queries (and maps their results) with the CPU work of the next one; untimed frames overlap.
 #[derive(Resource, Clone, Copy, Debug)]
@@ -276,7 +281,7 @@ fn timer_begin(
 ) {
     let Some(t) = timer.inner.as_mut() else { return };
     t.collect(&shared);
-    let n = every.map_or(1, |e| e.0.max(1));
+    let n = every.map_or(1, |e| e.0.max(1)) * if shared.0.lock().unwrap().rest { REST } else { 1 };
     *frame = frame.wrapping_add(1);
     if *frame % n != 0 {
         t.current = None;
