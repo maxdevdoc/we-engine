@@ -23,6 +23,10 @@ enum Preset {
     Storm,
     Moon,
     Golden,
+    /// A tug with a searchlight in a night storm, a lighthouse, lightning.
+    Night,
+    /// Small water at a quay under two lamps.
+    Harbour,
 }
 
 impl Preset {
@@ -30,6 +34,8 @@ impl Preset {
         match cfg.get("preset").as_deref() {
             Some("moon") => Preset::Moon,
             Some("golden") => Preset::Golden,
+            Some("night") => Preset::Night,
+            Some("harbour") => Preset::Harbour,
             _ => Preset::Storm,
         }
     }
@@ -38,6 +44,8 @@ impl Preset {
             Preset::Storm => "storm",
             Preset::Moon => "moon",
             Preset::Golden => "golden",
+            Preset::Night => "night",
+            Preset::Harbour => "harbour",
         }
     }
 }
@@ -60,7 +68,7 @@ fn main() {
     we::app("Ocean — Aivazovsky")
         .init_resource::<Ride>()
         .add_systems(Startup, (choose, setup).chain())
-        .add_systems(Update, (camera_look, report, float_ships))
+        .add_systems(Update, (camera_look, report, steam, lightning))
         .add_systems(Update, fly.before(we::advanced::WeSet::Player))
         .run();
 }
@@ -80,12 +88,19 @@ fn choose(mut commands: Commands, cfg: Res<RunConfig>) {
         Preset::Golden => PoseCatalog::new()
             .pose("sun", [0.0, 5.0, 30.0], [0.0, 6.0, -100.0])
             .pose("wide", [0.0, 20.0, 60.0], [0.0, 4.0, -200.0]),
+        Preset::Night => PoseCatalog::new()
+            .pose("tug", [14.0, 9.0, 34.0], [0.0, 3.0, 0.0])
+            .pose("wide", [30.0, 24.0, 70.0], [0.0, 2.0, -60.0]),
+        Preset::Harbour => PoseCatalog::new()
+            .pose("quay", [0.0, 3.2, 14.0], [0.0, 0.0, -8.0])
+            .pose("wide", [6.0, 9.0, 24.0], [0.0, 0.0, -20.0]),
     };
     let (light, lux) = match preset {
         // low dawn sun ahead (−z), a little to the right
         Preset::Storm => (Vec3::new(0.18, 0.075, -1.0).normalize(), 12_000.0),
         Preset::Moon => (Vec3::new(-0.08, 0.20, -1.0).normalize(), 2_000.0),
         Preset::Golden => (Vec3::new(-0.25, 0.06, -1.0).normalize(), 15_000.0),
+        Preset::Night | Preset::Harbour => (Vec3::new(-0.45, 0.5, -1.0).normalize(), 60.0),
     };
     commands.insert_resource(poses);
     commands.insert_resource(Scene { preset, light, lux });
@@ -113,11 +128,31 @@ fn setup(mut commands: Commands, scene: Res<Scene>, cfg: Res<RunConfig>, mut mes
             o.wind = Vec2::new(0.2, 1.0);
             (o, Sky::golden())
         }
+        Preset::Night => {
+            let mut o = Ocean::new(OceanWaves::Storm);
+            o.height = 0.6;
+            o.wind = Vec2::new(0.45, 1.0);
+            o.deep_color = Color::linear_rgb(0.008, 0.022, 0.036);
+            o.scatter_color = Color::linear_rgb(0.06, 0.2, 0.26);
+            let mut s = Sky::moonlit();
+            s.clouds = 0.85;
+            s.stars = 0.0;
+            s.disc = 0.0;
+            s.haze = 1.0 / 700.0;
+            (o, s)
+        }
+        Preset::Harbour => {
+            let mut o = Ocean::new(OceanWaves::Harbour);
+            o.wind = Vec2::new(0.6, 1.0);
+            o.deep_color = Color::linear_rgb(0.004, 0.02, 0.028);
+            (o, Sky::moonlit())
+        }
     };
     let light_color = match scene.preset {
         Preset::Storm => Color::linear_rgb(1.0, 0.78, 0.5),
         Preset::Moon => Color::linear_rgb(0.78, 0.9, 1.0),
         Preset::Golden => Color::linear_rgb(1.0, 0.72, 0.45),
+        Preset::Night | Preset::Harbour => Color::linear_rgb(0.6, 0.8, 1.0),
     };
     // haze for ordinary meshes (DistanceFog) ≈ the sea's horizon colour
     let haze = sky.horizon.mix(&sky.glow, 0.25);
@@ -141,7 +176,15 @@ fn setup(mut commands: Commands, scene: Res<Scene>, cfg: Res<RunConfig>, mut mes
         DirectionalLight { illuminance: scene.lux, color: light_color, shadow_maps_enabled: false, ..default() },
         Transform::default().looking_to(-scene.light, Vec3::Y),
     ));
-    if scene.preset != Preset::Storm {
+    if scene.preset == Preset::Night {
+        spawn_tug(&mut commands, &mut meshes, &mut mats, Vec3::ZERO);
+        spawn_lighthouse(&mut commands, &mut meshes, &mut mats, Vec3::new(-60.0, 0.0, -150.0));
+    }
+    if scene.preset == Preset::Harbour {
+        spawn_tug(&mut commands, &mut meshes, &mut mats, Vec3::new(-6.0, 0.0, -9.0));
+        spawn_quay(&mut commands, &mut meshes, &mut mats);
+    }
+    if matches!(scene.preset, Preset::Moon | Preset::Golden) {
         // a sailing ship, dark against the moon / sun path, riding the swell
         let at = if scene.preset == Preset::Moon { Vec3::new(-34.0, 0.0, -250.0) } else { Vec3::new(40.0, 0.0, -300.0) };
         spawn_ship(&mut commands, &mut meshes, &mut mats, at, 0.5);
@@ -162,6 +205,7 @@ fn camera_look(mut commands: Commands, cams: Query<Entity, Added<WalkerCamera>>,
     for e in &cams {
         let ev100 = (scene.lux / (std::f32::consts::PI * 1.2 * 1.0)).log2();
         let bloom = match scene.preset {
+            Preset::Night | Preset::Harbour => Bloom { intensity: 0.12, ..Bloom::NATURAL },
             Preset::Moon => Bloom { intensity: 0.22, ..Bloom::NATURAL },
             _ => Bloom { intensity: 0.28, ..Bloom::NATURAL },
         };
@@ -205,6 +249,9 @@ fn fly(
         ),
         Preset::Moon => (-10.0 + 1.0 * t, 30.0 - 0.8 * t, 6.0, 2.5, 0.12 - 0.012 * t, 0.06 + 0.01 * (t * 0.2).sin()),
         Preset::Golden => (0.0, 30.0 - 1.2 * t, 4.5, 2.0, 0.1 * (t * 0.1).sin(), 0.04),
+        // beside the tug, which steams along −z
+        Preset::Night => (15.0, 24.0 - TUG_SPEED * t, 6.0, 2.5, 0.42 + 0.05 * (t * 0.2).sin(), -0.13),
+        Preset::Harbour => (1.5 * (t * 0.1).sin(), 13.0, 2.6, 1.5, 0.04 * (t * 0.13).sin(), -0.13),
     };
     // the crest under the camera and a little ahead of it (near plane)
     let fwd = Vec2::new(-yaw.sin(), -yaw.cos());
@@ -234,20 +281,14 @@ fn report(mut r: ResMut<SceneReport>, scene: Res<Scene>, mut done: Local<bool>) 
     }
 }
 
-/// Floats on the sea: height and tilt from the ocean surface under bow, stern and both sides.
-#[derive(Component)]
-struct Ship {
-    at: Vec2,
-    heading: f32,
-    length: f32,
-    beam: f32,
-}
+/// Speed of the tug, m/s.
+const TUG_SPEED: f32 = 4.0;
 
 fn spawn_ship(commands: &mut Commands, meshes: &mut Assets<Mesh>, mats: &mut Assets<StandardMaterial>, at: Vec3, heading: f32) {
     let dark = mats.add(StandardMaterial { base_color: Color::srgb(0.035, 0.03, 0.03), perceptual_roughness: 0.9, ..default() });
     let sail = mats.add(StandardMaterial { base_color: Color::srgb(0.32, 0.3, 0.27), perceptual_roughness: 1.0, double_sided: true, cull_mode: None, ..default() });
     let ship = commands
-        .spawn((Ship { at: at.xz(), heading, length: 26.0, beam: 6.0 }, Transform::from_translation(at), Visibility::default()))
+        .spawn((Floats { draft: 1.2, ..Floats::new(26.0, 6.0) }, Transform::from_translation(at).with_rotation(Quat::from_rotation_y(heading)), Visibility::default()))
         .id();
     let hull = meshes.add(Cuboid::new(6.0, 3.2, 24.0));
     let bow = meshes.add(Cone { radius: 3.0, height: 6.0 });
@@ -273,21 +314,92 @@ fn spawn_ship(commands: &mut Commands, meshes: &mut Assets<Mesh>, mats: &mut Ass
     child(&yard, &dark, Transform::from_xyz(0.0, 4.0, -18.0).with_rotation(Quat::from_rotation_x(1.2)).with_scale(Vec3::new(1.5, 11.0, 1.5)));
 }
 
-fn float_ships(time: Res<Time>, oceans: Query<(&Ocean, &GlobalTransform)>, mut ships: Query<(&Ship, &mut Transform)>) {
-    let Some((ocean, g)) = oceans.iter().next() else { return };
-    let t = time.elapsed_secs();
-    let level = g.translation().y;
-    let waves = ocean.waves(16);
-    for (s, mut tr) in &mut ships {
-        let fwd = Vec2::new(-s.heading.sin(), -s.heading.cos());
-        let side = Vec2::new(-fwd.y, fwd.x);
-        let h = |p: Vec2| ocean.height_with(&waves, p.x, p.y, t);
-        let (bow, stern) = (h(s.at + fwd * s.length * 0.5), h(s.at - fwd * s.length * 0.5));
-        let (port, star) = (h(s.at + side * s.beam * 0.5), h(s.at - side * s.beam * 0.5));
-        let mid = (bow + stern + port + star) * 0.25;
-        let pitch = ((bow - stern) / s.length).atan();
-        let roll = ((port - star) / s.beam).atan() * 0.6;
-        tr.translation = Vec3::new(s.at.x, level + mid - 1.2, s.at.y);
-        tr.rotation = Quat::from_rotation_y(s.heading) * Quat::from_rotation_x(pitch) * Quat::from_rotation_z(-roll);
+/// Steams forward (the engine's `Floats` does the rest).
+#[derive(Component)]
+struct Steams;
+
+fn steam(time: Res<Time>, cfg: Res<RunConfig>, scene: Res<Scene>, mut tugs: Query<&mut Transform, With<Steams>>) {
+    if scene.preset == Preset::Night && cfg.pose.is_none() && !cfg.tour {
+        for mut t in &mut tugs {
+            t.translation.z = -TUG_SPEED * time.elapsed_secs();
+        }
+    }
+}
+
+/// Lightning: two short flashes every seven seconds or so.
+fn lightning(time: Res<Time>, scene: Res<Scene>, mut lights: Query<&mut DirectionalLight>) {
+    if scene.preset != Preset::Night {
+        return;
+    }
+    let t = (time.elapsed_secs() + 3.2) % 7.0;
+    let flash = |at: f32| if t > at { (-(t - at) * 11.0).exp() } else { 0.0 };
+    let lux = scene.lux * (1.0 + 9.0 * flash(6.0).max(0.6 * flash(6.25)));
+    for mut l in &mut lights {
+        if (l.illuminance - lux).abs() > 0.5 {
+            l.illuminance = lux;
+        }
+    }
+}
+
+fn spawn_tug(commands: &mut Commands, meshes: &mut Assets<Mesh>, mats: &mut Assets<StandardMaterial>, at: Vec3) {
+    let mut paint = |r: f32, g: f32, b: f32, glow: f32| {
+        mats.add(StandardMaterial { base_color: Color::srgb(r, g, b), emissive: LinearRgba::rgb(1.0, 0.6, 0.25) * glow, perceptual_roughness: 0.6, ..default() })
+    };
+    let (red, white, dark, window) = (paint(0.5, 0.08, 0.05, 0.0), paint(0.75, 0.74, 0.7, 0.0), paint(0.06, 0.06, 0.07, 0.0), paint(0.9, 0.7, 0.4, 60.0));
+    let block = meshes.add(Cuboid::new(1.0, 1.0, 1.0));
+    let pipe = meshes.add(Cylinder::new(0.5, 1.0));
+    let tug = commands.spawn((Steams, Floats { draft: 0.2, ..Floats::new(9.0, 3.4) }, Transform::from_translation(at), Visibility::default())).id();
+    let mut part = |m: &Handle<Mesh>, mat: &Handle<StandardMaterial>, p: [f32; 3], size: [f32; 3], turn: Quat| {
+        commands.spawn((Mesh3d(m.clone()), MeshMaterial3d(mat.clone()), Transform::from_translation(p.into()).with_scale(size.into()).with_rotation(turn), ChildOf(tug)));
+    };
+    let q = Quat::IDENTITY;
+    part(&block, &dark, [0.0, 0.0, 0.6], [3.2, 1.2, 7.4], q);
+    part(&block, &red, [0.0, 0.85, 0.6], [3.4, 0.6, 7.6], q);
+    // a square turned on its corner makes the bow
+    part(&block, &dark, [0.0, 0.0, -3.0], [2.3, 1.2, 2.3], Quat::from_rotation_y(std::f32::consts::FRAC_PI_4));
+    part(&block, &red, [0.0, 0.95, -3.0], [2.42, 0.8, 2.42], Quat::from_rotation_y(std::f32::consts::FRAC_PI_4));
+    part(&block, &white, [0.0, 1.9, 0.4], [2.2, 1.7, 2.8], q);
+    part(&block, &white, [0.0, 3.3, -0.1], [1.8, 1.2, 1.6], q);
+    part(&block, &window, [0.0, 3.4, -0.1], [1.84, 0.5, 1.3], q);
+    part(&block, &window, [0.0, 3.4, -0.1], [1.5, 0.5, 1.64], q);
+    part(&pipe, &red, [0.0, 3.2, 1.3], [0.7, 1.8, 0.7], q);
+    part(&pipe, &dark, [0.0, 5.0, 0.2], [0.1, 2.4, 0.1], q);
+    commands.spawn((
+        SpotLight { intensity: 900_000.0, color: Color::linear_rgb(1.0, 0.8, 0.5), range: 90.0, inner_angle: 0.12, outer_angle: 0.3, shadow_maps_enabled: false, ..default() },
+        Transform::from_xyz(0.0, 4.3, -1.0).looking_to(Vec3::new(0.12, -0.2, -1.0), Vec3::Y),
+        ChildOf(tug),
+    ));
+    commands.spawn((
+        PointLight { intensity: 14_000.0, color: Color::linear_rgb(1.0, 0.6, 0.28), range: 26.0, shadow_maps_enabled: false, ..default() },
+        Transform::from_xyz(0.0, 5.6, 1.9),
+        ChildOf(tug),
+    ));
+}
+
+fn spawn_lighthouse(commands: &mut Commands, meshes: &mut Assets<Mesh>, mats: &mut Assets<StandardMaterial>, at: Vec3) {
+    let stone = mats.add(StandardMaterial { base_color: Color::srgb(0.3, 0.29, 0.28), perceptual_roughness: 0.95, ..default() });
+    let lamp = mats.add(StandardMaterial { base_color: Color::WHITE, emissive: LinearRgba::rgb(1.0, 0.75, 0.4) * 4000.0, ..default() });
+    let tower = meshes.add(Cylinder::new(2.6, 26.0));
+    commands.spawn((Mesh3d(tower), MeshMaterial3d(stone.clone()), Transform::from_translation(at + Vec3::Y * 15.0)));
+    commands.spawn((Mesh3d(meshes.add(Sphere::new(12.0))), MeshMaterial3d(stone), Transform::from_translation(at - Vec3::Y * 6.0).with_scale(Vec3::new(1.4, 1.0, 1.1))));
+    commands.spawn((Mesh3d(meshes.add(Sphere::new(1.6))), MeshMaterial3d(lamp), Transform::from_translation(at + Vec3::Y * 29.5)));
+    commands.spawn((
+        PointLight { intensity: 30_000_000.0, color: Color::linear_rgb(1.0, 0.75, 0.42), range: 260.0, shadow_maps_enabled: false, ..default() },
+        Transform::from_translation(at + Vec3::Y * 29.5),
+    ));
+}
+
+fn spawn_quay(commands: &mut Commands, meshes: &mut Assets<Mesh>, mats: &mut Assets<StandardMaterial>) {
+    let stone = mats.add(StandardMaterial { base_color: Color::srgb(0.25, 0.24, 0.23), perceptual_roughness: 0.95, ..default() });
+    let bulb = mats.add(StandardMaterial { base_color: Color::WHITE, emissive: LinearRgba::rgb(1.0, 0.6, 0.25) * 300.0, ..default() });
+    let (wall, post, ball) = (meshes.add(Cuboid::new(60.0, 4.0, 6.0)), meshes.add(Cylinder::new(0.09, 4.0)), meshes.add(Sphere::new(0.22)));
+    commands.spawn((Mesh3d(wall), MeshMaterial3d(stone.clone()), Transform::from_xyz(0.0, -0.9, -17.0)));
+    for x in [-11.0f32, 0.5, 11.0] {
+        commands.spawn((Mesh3d(post.clone()), MeshMaterial3d(stone.clone()), Transform::from_xyz(x, 3.1, -14.6)));
+        commands.spawn((Mesh3d(ball.clone()), MeshMaterial3d(bulb.clone()), Transform::from_xyz(x, 5.2, -14.6)));
+        commands.spawn((
+            PointLight { intensity: 60_000.0, color: Color::linear_rgb(1.0, 0.66, 0.34), range: 40.0, shadow_maps_enabled: false, ..default() },
+            Transform::from_xyz(x, 5.2, -14.3),
+        ));
     }
 }

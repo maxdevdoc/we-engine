@@ -42,26 +42,47 @@ struct OceanUniform {
     misc: vec4<f32>,
     // x: light scale (illuminance/π), y: wave height scale (m), z: grid radial step (fraction of r), w: base slope variance
     light: vec4<f32>,
-    // x: geometric waves, y: detail waves, z: ray steps, w: flags (1 foam texture, 2 cloud edge light)
+    // x: geometric waves, y: unused, z: ray steps, w: flags (1 foam texture, 2 cloud edge light)
     counts: vec4<u32>,
-    // x: spray cells per side, y: cell size (m), z: strength, w: unused
+    // x: spray cells per side, y: cell size (m), z: strength, w: droplets per cell
     spray: vec4<f32>,
+    // small waves (chop texture): x: slope deviation of one patch, y: height deviation / slope deviation of a 1 m patch,
+    // z: largest patch (m), w: patches read per pixel
+    chop: vec4<f32>,
+    // xy: wind, z: foam left behind the crests 0..1, w: moments it is looked up at
+    wind: vec4<f32>,
+    // x: lamps, y: wakes
+    extra: vec4<u32>,
+    // lamps: xyz position, w: 1/range²
+    lamp_pos: array<vec4<f32>, 8>,
+    // rgb: intensity / light scale, w: cos of the outer cone (-2 = every way)
+    lamp_col: array<vec4<f32>, 8>,
+    // xyz: where a spot points, w: cos of the inner cone
+    lamp_dir: array<vec4<f32>, 8>,
+    // wakes: xy position (world x, z), zw heading
+    wake_at: array<vec4<f32>, 4>,
+    // x: length, y: beam, z: speed (m/s), w: unused
+    wake_size: array<vec4<f32>, 4>,
     // dir.xy, k (rad/m), amplitude (m)
     waves: array<vec4<f32>, 16>,
     // omega (rad/s), phase, Q (Gerstner steepness), unused
     waves_b: array<vec4<f32>, 16>,
-    // dir.xy, k, slope amplitude (k·A)
-    detail: array<vec4<f32>, 12>,
-    // omega, phase, unused, unused
-    detail_b: array<vec4<f32>, 12>,
 }
 
 @group(constants::MATERIAL_BIND_GROUP) @binding(0) var<uniform> ocean: OceanUniform;
 @group(constants::MATERIAL_BIND_GROUP) @binding(1) var noise_texture: texture_2d<f32>;
 @group(constants::MATERIAL_BIND_GROUP) @binding(2) var noise_sampler: sampler;
+@group(constants::MATERIAL_BIND_GROUP) @binding(3) var chop_texture: texture_2d_array<f32>;
+@group(constants::MATERIAL_BIND_GROUP) @binding(4) var chop_sampler: sampler;
 
 const PI: f32 = 3.14159265;
 const NOISE_SIZE: f32 = 512.0;
+// chop.rs: texels per side, frames, frames per second of a 24 m patch, range of a texture value in deviations
+const CHOP_SIZE: f32 = 128.0;
+const CHOP_FRAMES: f32 = 48.0;
+const CHOP_RATE: f32 = 8.0;
+const CHOP_PATCH: f32 = 24.0;
+const CHOP_RANGE: f32 = 3.5;
 
 // ---------------------------------------------------------------------------------------------------------
 // Sky
@@ -212,7 +233,7 @@ struct OceanOut {
     // undisplaced xz (the wave field parameter) and distance to the camera
     @location(1) p0: vec3<f32>,
     @location(2) normal: vec3<f32>,
-    // x: Jacobian, y: height above sea level, z: slope variance of faded waves, w: unused
+    // x: Jacobian, y: height above sea level, z: slope variance of faded waves, w: foam left by a passed crest
     @location(3) misc: vec4<f32>,
 }
 
@@ -222,6 +243,88 @@ struct Surface {
     jac: f32,
     // slope variance of the waves faded out at this grid spacing
     lost: f32,
+}
+
+fn chop_size(i: u32) -> f32 {
+    return ocean.chop.z * pow(0.29, f32(i));
+}
+
+// One patch of small waves at rest position p: slope (world x, z), height (all in deviations of that patch) and how
+// much its crests fold. A smaller patch runs faster (deep water: speed ~ sqrt of the size).
+fn chop_patch(p: vec2<f32>, t: f32, i: u32, lod: f32) -> vec4<f32> {
+    let size = chop_size(i);
+    // the texture's waves run along +x: turn them into the wind, each patch a little differently (hides the tiling)
+    let a = 0.25 - 0.65 * f32(i & 1u) - 0.05 * f32(i);
+    let turn = vec2(cos(a), sin(a));
+    let w = ocean.wind.xy;
+    let d = vec2(w.x * turn.x - w.y * turn.y, w.x * turn.y + w.y * turn.x);
+    let uv = vec2(dot(p, d), dot(p, vec2(-d.y, d.x))) / size + turn.yx * 0.37;
+    let f = t * CHOP_RATE * sqrt(CHOP_PATCH / size);
+    let f0 = floor(f);
+    let i0 = i32(f0 - CHOP_FRAMES * floor(f0 / CHOP_FRAMES));
+    let i1 = select(i0 + 1, 0, i0 + 1 >= i32(CHOP_FRAMES));
+    let v0 = textureSampleLevel(chop_texture, chop_sampler, uv, i0, lod);
+    let v = mix(v0, textureSampleLevel(chop_texture, chop_sampler, uv, i1, lod), f - f0);
+    let s = (v.xyz * 2.0 - vec3(1.0)) * CHOP_RANGE;
+    return vec4(d * s.x + vec2(-d.y, d.x) * s.y, s.z, v.w);
+}
+
+// Compression of the long waves (1 − Jacobian) at a moment: where a crest breaks.
+fn squeeze(p0: vec2<f32>, t: f32) -> f32 {
+    var jxx = 0.0;
+    var jzz = 0.0;
+    let n = min(ocean.counts.x, 6u);
+    for (var i = 0u; i < n; i += 1u) {
+        let w = ocean.waves[i];
+        let wb = ocean.waves_b[i];
+        let s = wb.z * w.z * w.w * sin(w.z * dot(w.xy, p0) - wb.x * t + wb.y);
+        jxx += w.x * w.x * s;
+        jzz += w.y * w.y * s;
+    }
+    return 1.0 - (1.0 - jxx) * (1.0 - jzz);
+}
+
+// Lamp i seen from a point: direction to it and its irradiance there (0 out of its range or cone).
+fn lamp_at(i: u32, world: vec3<f32>) -> vec4<f32> {
+    let p = ocean.lamp_pos[i];
+    let d = p.xyz - world;
+    let d2 = max(dot(d, d), 0.25);
+    let l = d / sqrt(d2);
+    let x = d2 * p.w;
+    let window = saturate(1.0 - x * x);
+    var e = window * window / d2;
+    let outer = ocean.lamp_col[i].w;
+    if (outer > -1.5) {
+        e *= smoothstep(outer, ocean.lamp_dir[i].w, dot(-l, ocean.lamp_dir[i].xyz));
+    }
+    return vec4(l, e);
+}
+
+// Foam of the boats at a point: churned water around the hull, a trail behind it, two arms spreading from the bow.
+fn wake_foam(p: vec2<f32>) -> f32 {
+    var f = 0.0;
+    for (var i = 0u; i < ocean.extra.y; i += 1u) {
+        let at = ocean.wake_at[i];
+        let s = ocean.wake_size[i];
+        let rel = p - at.xy;
+        // metres behind the bow, metres off the centre line
+        let back = s.x * 0.5 - dot(rel, at.zw);
+        let off = abs(dot(rel, vec2(-at.w, at.z)));
+        let go = saturate(s.z * 0.25);
+        let far = s.z * 5.0 + s.x;
+        if (back < -s.y || back > far || off > far) {
+            continue;
+        }
+        let half_beam = s.y * 0.5;
+        // the hull is pointed at the bow
+        let hull = half_beam * saturate(back / (s.x * 0.4) + 0.25);
+        let edge = (1.0 - smoothstep(0.0, 0.5 + half_beam * 0.7, off - hull)) * step(back, s.x + half_beam);
+        let fade = exp(-max(back - s.x, 0.0) / (0.4 * far));
+        let trail = (1.0 - smoothstep(0.6, 1.3, off / (half_beam * 0.8 + max(back, 0.0) * 0.05))) * step(s.x * 0.6, back);
+        let arm = 1.0 - smoothstep(0.0, 0.35 + back * 0.05, abs(off - hull - max(back, 0.0) * 0.3));
+        f = max(f, max(edge * (0.35 + 0.65 * go), go * fade * max(trail * 0.95, arm * 0.8)));
+    }
+    return f;
 }
 
 // Σ Gerstner at rest position p0, waves shorter than ~4 grid spacings faded out.
@@ -273,13 +376,29 @@ fn ocean_vertex(v: PosIn) -> OceanOut {
     let p0 = v.position.xz + cam.xz;
     let t = globals.time * ocean.misc.y;
     // grid spacing here (polar rings grow geometrically)
-    let g = gerstner(p0, t, max(r * ocean.light.z, 0.05));
-    let world = vec3(p0.x + g.disp.x, ocean.misc.x + g.disp.y, p0.y + g.disp.z);
+    let spacing = max(r * ocean.light.z, 0.05);
+    let g = gerstner(p0, t, spacing);
+    // the largest patch of small waves moves the surface too, where the grid can carry it
+    var small = 0.0;
+    let lod = log2(spacing / ocean.chop.z * CHOP_SIZE) + 1.0;
+    if (ocean.chop.w > 0.5 && lod < 5.0) {
+        small = chop_patch(p0, t, 0u, max(lod, 0.0)).z * ocean.chop.x * ocean.chop.y * ocean.chop.z;
+    }
+    let world = vec3(p0.x + g.disp.x, ocean.misc.x + g.disp.y + small, p0.y + g.disp.z);
     out.clip = position_world_to_clip(world);
     out.world = world;
     out.p0 = vec3(p0, r);
     out.normal = g.normal;
-    out.misc = vec4(g.jac, g.disp.y, g.lost, 0.0);
+    // p0 travels with the water: a crest that broke here a moment ago left its foam here
+    var left = 0.0;
+    if (ocean.wind.z > 0.0 && ocean.misc.z > 0.0 && r < 1500.0) {
+        let n = u32(ocean.wind.w);
+        for (var i = 1u; i <= n; i += 1u) {
+            let ago = 0.55 * f32(i) * (1.0 + 0.25 * f32(i));
+            left = max(left, smoothstep(0.4, 1.0, squeeze(p0, t - ago)) * exp(-ago * 0.3));
+        }
+    }
+    out.misc = vec4(g.jac, g.disp.y, g.lost, left * ocean.wind.z);
     return out;
 }
 
@@ -299,41 +418,54 @@ fn ocean_fragment(in: OceanOut) -> @location(0) vec4<f32> {
     let t = globals.time * ocean.misc.y;
     let p0 = in.p0.xy;
 
-    // pixel footprint (m), stretched at grazing angles
+    let ng = normalize(in.normal);
+    // pixel footprint (m), stretched at grazing angles (of the wave, not of the horizon)
     let px = 2.0 / (view.clip_from_view[1][1] * view.viewport.w);
-    let fp = dist * px / sqrt(max(abs(V.y), 0.03));
+    let fp = dist * px / pow(clamp(dot(ng, V), 0.02, 1.0), 0.65);
 
     // procedural noise taps first (uniform flow; explicit LOD anyway)
     let foam_scale = 0.06;
     let foam_lod = clamp(log2(max(fp * foam_scale * NOISE_SIZE, 1.0)), 0.0, 8.0);
     let drift = vec2(0.013, 0.007) * t;
-    let tex_a = textureSampleLevel(noise_texture, noise_sampler, p0 * foam_scale + drift, foam_lod);
+    // foam is drawn out along the wind
+    let ww = ocean.wind.xy;
+    let foam_uv = vec2(dot(p0, ww) * 0.55, dot(p0, vec2(-ww.y, ww.x))) * foam_scale;
+    let tex_a = textureSampleLevel(noise_texture, noise_sampler, foam_uv + drift, foam_lod);
+    let tex_f = textureSampleLevel(noise_texture, noise_sampler, foam_uv * 3.3 - drift * 1.7, min(foam_lod + 1.7, 8.0));
     let tex_b = textureSampleLevel(noise_texture, noise_sampler, p0 * (foam_scale * 0.27) - drift * 0.5, max(foam_lod - 1.9, 0.0));
     // wind streaks: the blotch channel stretched along the main wave direction
     let wd = ocean.waves[0].xy;
     let su = vec2(dot(p0, wd), dot(p0, vec2(-wd.y, wd.x)));
     let streak_lod = clamp(log2(max(fp * 0.09 * NOISE_SIZE, 1.0)), 0.0, 8.0);
-    let tex_s = textureSampleLevel(noise_texture, noise_sampler, vec2(su.x * 0.05, su.y * 0.085) + drift * 0.2, streak_lod);
+    let tex_s = textureSampleLevel(noise_texture, noise_sampler, vec2(su.x * 0.021, su.y * 0.047) + drift * 0.2, streak_lod);
 
-    // detail waves (fragment), faded by footprint; their lost slope variance widens the specular lobe
-    var sx = 0.0;
-    var sz = 0.0;
+    // small waves: two or three patches of the chop texture; what a pixel cannot carry widens the specular lobe.
+    // Gusts: the wind ruffles some areas more than others
+    let gust = 0.45 + 1.1 * tex_b.a;
+    var slope = vec2(0.0);
+    var fold = 0.0;
     var lost = in.misc.z;
-    let nd = ocean.counts.y;
-    for (var i = 0u; i < nd; i += 1u) {
-        let w = ocean.detail[i];
-        let wb = ocean.detail_b[i];
-        let lambda = 2.0 * PI / w.z;
-        let fade = smoothstep(1.5, 4.0, lambda / fp);
-        let c = cos(w.z * dot(w.xy, p0) - wb.x * t + wb.y);
-        sx += w.x * w.w * c * fade;
-        sz += w.y * w.w * c * fade;
-        lost += 0.5 * w.w * w.w * (1.0 - fade);
+    let s_patch = ocean.chop.x * gust;
+    for (var i = 0u; i < 3u; i += 1u) {
+        let lod = log2(max(fp / chop_size(i) * CHOP_SIZE, 1.0));
+        var keep = 1.0 - smoothstep(1.5, 5.0, lod);
+        if (f32(i) < ocean.chop.w && keep > 0.0) {
+            let v = chop_patch(p0, t, i, lod);
+            slope += v.xy * s_patch;
+            fold = max(fold, v.w * (1.0 - 0.3 * f32(i)));
+        } else {
+            keep = 0.0;
+        }
+        lost += s_patch * s_patch * (1.0 - keep);
     }
-    let ng = normalize(in.normal);
+    let sx = slope.x;
+    let sz = slope.y;
     var N = normalize(vec3(ng.x - sx * ng.y, ng.y, ng.z - sz * ng.y));
     // far away the mean normal tends to up
     N = normalize(mix(N, vec3(0.0, 1.0, 0.0), smoothstep(3000.0, 9000.0, dist)));
+
+    // a facet that faces away is hidden behind its neighbour: what the pixel shows there is seen edge-on, not mirrored
+    N = normalize(N + V * max(0.06 - dot(N, V), 0.0) * 1.1);
 
     let L = ocean.sun.xyz;
     let ndv = max(dot(N, V), 0.0);
@@ -363,29 +495,51 @@ fn ocean_fragment(in: OceanOut) -> @location(0) vec4<f32> {
     let toward = pow(saturate(dot(-V, Lh)), 4.0);
     let back = pow(saturate(0.5 - 0.5 * dot(L, N)), 2.0);
     let facing = pow(saturate(dot(V, N)), 2.0);
-    let sss = ocean.scatter.w * (2.2 * h * h * h * toward * back + 0.12 * h * h * facing * (0.3 + toward)) + 0.12 * saturate(ndl);
+    let sss = ocean.scatter.w * (1.0 * h * h * h * toward * back + 0.12 * h * h * facing * (0.3 + toward)) + 0.12 * saturate(ndl);
     body += ocean.scatter.rgb * sun_rad * sss;
 
     var col = body * (1.0 - fresnel) + refl * fresnel + sun_rad * spec;
 
+    // lamps of the scene: glitter on every facet that mirrors them, a little light in the water
+    var lamp_sum = vec3(0.0);
+    for (var i = 0u; i < ocean.extra.x; i += 1u) {
+        let l = lamp_at(i, in.world);
+        if (l.w <= 0.0) {
+            continue;
+        }
+        let c = ocean.lamp_col[i].rgb * l.w;
+        let hl = normalize(l.xyz + V);
+        let f = 0.02 + 0.98 * pow(1.0 - max(dot(hl, V), 0.0), 5.0);
+        let lobe = PI * d_slope(max(dot(N, hl), 0.0), s2 + 0.001) * f / (4.0 * max(ndv, 0.08));
+        let wrap = saturate(dot(N, l.xyz) * 0.8 + 0.2);
+        col += c * (lobe * step(0.0, dot(N, l.xyz)) + ocean.scatter.rgb * wrap * 0.05);
+        lamp_sum += c * wrap;
+    }
+
     // foam: compressed surface (Jacobian) + crests, broken up by the texture (B: cellular web, A: blotches)
-    if (ocean.misc.z > 0.0) {
+    if (ocean.misc.z > 0.0 || ocean.extra.y > 0u) {
         let jac = in.misc.x;
         let crest = saturate((in.misc.y / (hs * 0.55) - 0.75) * 3.0);
-        var f = saturate((1.0 - jac) * 1.6) + crest * 0.65;
+        var f = smoothstep(0.2, 0.95, 1.0 - jac) * 0.9 + crest * 0.35;
+        // small crests break too, first where the long wave already lifts and squeezes the water
+        f += fold * gust * (0.25 + 0.9 * h * h);
         f = saturate(f * ocean.misc.z);
-        // lace: blotches carry the shape, the cellular web cuts holes into it
-        var pattern = tex_b.a * 0.75 + tex_a.b * 0.45 - 0.1;
+        // what a passed crest left: thinner, torn by the web
+        f = max(f, in.misc.w * (0.5 + 0.35 * tex_a.b));
+        f = max(f, wake_foam(in.world.xz));
+        // lace: blotches carry the shape, two scales of cell borders tear it: thin threads where little foam is
+        // left, a closed white cap where the crest breaks now
+        var pattern = tex_b.a * 0.35 + tex_a.b * 0.45 + tex_f.b * 0.5 + tex_f.g * 0.25;
         if ((ocean.counts.w & 1u) == 0u) {
             pattern = 0.6;
         }
-        let edge = 1.25 - f * 0.95;
+        let edge = 1.12 - f * 1.05;
         // long foam streaks along the wind on the backs of the waves (storm: sea "marbled" with foam)
-        let streaks = smoothstep(0.6, 0.9, tex_s.a) * saturate(ocean.misc.z - 0.3) * 0.5 * smoothstep(0.25, 0.7, tex_a.b);
-        let foam = saturate(smoothstep(edge, edge + 0.3, pattern) * (0.35 + 0.65 * f) + streaks) * 0.88;
+        let streaks = smoothstep(0.5, 0.95, tex_s.a) * smoothstep(0.3, 0.75, tex_b.r) * saturate(ocean.misc.z - 0.3) * 0.6 * smoothstep(0.3, 0.8, tex_f.b + tex_a.b * 0.5);
+        let foam = saturate(smoothstep(edge, edge + 0.45, pattern) * (0.3 + 0.7 * f) + streaks) * 0.9;
         // foam scatters light diffusely (lit by the sun from any side, a little light through it too)
         let sun_w = mix(sun_rad, vec3(dot(sun_rad, vec3(0.333))), 0.5);
-        let foam_col = vec3(0.92, 0.95, 0.97) * (amb * 1.1 + sun_w * (0.5 * saturate(ndl) + 0.3 * toward + 0.1));
+        let foam_col = vec3(0.92, 0.95, 0.97) * (amb * 1.1 + sun_w * (0.5 * saturate(ndl) + 0.3 * toward + 0.1) + lamp_sum * 0.8);
         col = mix(col, foam_col, foam);
     }
 
@@ -404,8 +558,10 @@ struct SprayOut {
     @builtin(position) clip: vec4<f32>,
     @location(0) uv: vec2<f32>,
     @location(1) world: vec3<f32>,
-    // x: opacity, y: seed, z/w unused
+    // x: opacity, y: seed, z: 1 = droplet
     @location(2) misc: vec4<f32>,
+    // lamps
+    @location(3) lamps: vec3<f32>,
 }
 
 fn hash12(p: vec2<f32>) -> f32 {
@@ -416,35 +572,73 @@ fn hash12(p: vec2<f32>) -> f32 {
 fn spray_vertex(v: PosIn) -> SprayOut {
     var out: SprayOut;
     let grid = ocean.spray.x;
-    let cell = ocean.spray.y;
-    let id = v.position.z;
+    let cells = grid * grid;
+    // quads: one wisp per cell, then the droplets
+    let k = floor(v.position.z / cells);
+    let id = v.position.z - k * cells;
     let gz = floor(id / grid);
     let gx = id - gz * grid;
     let cam = view.world_position;
+    // droplets stay near: too small to see far away
+    let cell = select(ocean.spray.y, ocean.spray.y * 0.5, k > 0.5);
     let c = floor(cam.xz / cell) - vec2(grid * 0.5) + vec2(gx, gz);
-    let seed = hash12(c);
-    let p0 = (c + vec2(hash12(c + 17.0), hash12(c + 31.0))) * cell;
+    let seed = hash12(c + k * 57.0);
     let t = globals.time * ocean.misc.y;
-    let g = gerstner(p0, t, 0.5);
     let hs = max(ocean.light.y, 0.01);
-    let crest = saturate((g.disp.y / (hs * 0.55) - 0.4) * 2.5) * saturate((1.0 - g.jac) * 1.5);
-    let life = fract(t * 0.3 + seed * 7.0);
-    let size = cell * (0.22 + 0.5 * life) * (0.6 + 0.6 * crest);
     let wind = ocean.waves[0].xy;
-    let center = vec3(p0.x + g.disp.x, ocean.misc.x + g.disp.y + size * 0.85 + life * cell * 0.12, p0.y + g.disp.z)
-        + vec3(wind.x, 0.0, wind.y) * life * cell * 0.6;
-    // never in the camera's face
-    let near = smoothstep(10.0, 30.0, distance(center, cam));
-    let alpha = crest * sin(life * PI) * ocean.spray.z * near;
-    // wind-blown sheet: wide and low, leaning with the wind
     let right = view.world_from_view[0].xyz;
     let up = view.world_from_view[1].xyz;
-    let k = select(0.0, size, alpha > 0.01);
-    let world = center + (right * v.position.x * 2.2 + up * v.position.y * 0.8) * k;
+    var world: vec3<f32>;
+    var alpha: f32;
+    if (k > 0.5) {
+        // thrown off a crest: up, forward, down again; it leaves the water where the crest was at the start
+        let rate = 0.8;
+        let phase = t * rate + seed * 7.0;
+        let age = fract(phase) / rate;
+        let q = c + floor(phase) * 13.0 + k * 31.0;
+        let p0 = (c + vec2(hash12(q + 17.0), hash12(q + 31.0))) * cell;
+        let g = gerstner(p0, t - age, 0.5);
+        let crest = saturate((g.disp.y / (hs * 0.55) - 0.35) * 3.0) * saturate((1.0 - g.jac) * 2.0 - 0.2);
+        let toss = (1.2 + 3.2 * hash12(q + 5.0)) * (0.5 + 0.5 * crest);
+        let at = vec3(p0.x + g.disp.x, ocean.misc.x + g.disp.y + toss * age - 4.9 * age * age, p0.y + g.disp.z)
+            + vec3(wind.x, 0.0, wind.y) * age * (3.0 + 4.0 * hash12(q + 9.0)) + vec3(hash12(q + 3.0) - 0.5, 0.0, hash12(q + 4.0) - 0.5) * age * 2.0;
+        let dist = distance(at, cam);
+        let px = 2.0 / (view.clip_from_view[1][1] * view.viewport.w) * dist;
+        let real = 0.012 + 0.03 * hash12(q + 6.0) * hash12(q + 7.0);
+        // never smaller than a pixel: a droplet that would be is fainter instead
+        let size = max(real, px * 0.7);
+        alpha = step(0.02, crest) * ocean.spray.z * smoothstep(0.6, 1.5, dist) * min(real * real / (size * size) * 2.0, 1.0);
+        // a short streak along the flight
+        let streak = 1.0 + 1.5 * step(px * 1.5, real);
+        world = at + (right * v.position.x + up * v.position.y * streak) * select(0.0, size, alpha > 0.02);
+        out.misc = vec4(alpha, seed, 1.0, 0.0);
+    } else {
+        let p0 = (c + vec2(hash12(c + 17.0), hash12(c + 31.0))) * cell;
+        let g = gerstner(p0, t, 0.5);
+        let crest = saturate((g.disp.y / (hs * 0.55) - 0.4) * 2.5) * saturate((1.0 - g.jac) * 1.5);
+        let life = fract(t * 0.3 + seed * 7.0);
+        let size = cell * (0.14 + 0.3 * life) * (0.6 + 0.6 * crest);
+        let center = vec3(p0.x + g.disp.x, ocean.misc.x + g.disp.y + size * 0.85 + life * cell * 0.12, p0.y + g.disp.z)
+            + vec3(wind.x, 0.0, wind.y) * life * cell * 0.6;
+        // never in the camera's face
+        let far = distance(center, cam);
+        let near = smoothstep(10.0, 30.0, far) * (1.0 - smoothstep(0.25, 0.5, far / (grid * cell)));
+        alpha = crest * sin(life * PI) * ocean.spray.z * near;
+        // wind-blown sheet: wide and low, leaning with the wind
+        world = center + (right * v.position.x * 2.2 + up * v.position.y * 0.8) * select(0.0, size, alpha > 0.01);
+        out.misc = vec4(alpha, seed, 0.0, 0.0);
+    }
+    out.lamps = vec3(0.0);
+    if (alpha > 0.01) {
+        for (var i = 0u; i < ocean.extra.x; i += 1u) {
+            out.lamps += ocean.lamp_col[i].rgb * lamp_at(i, world).w;
+        }
+        // thin mist: it never outshines the foam below
+        out.lamps = out.lamps / (1.0 + max(out.lamps.r, max(out.lamps.g, out.lamps.b)));
+    }
     out.clip = position_world_to_clip(world);
     out.uv = v.position.xy;
     out.world = world;
-    out.misc = vec4(alpha, seed, 0.0, 0.0);
     return out;
 }
 
@@ -454,14 +648,15 @@ fn spray_fragment(in: SprayOut) -> @location(0) vec4<f32> {
     let n = textureSampleLevel(noise_texture, noise_sampler, in.uv * vec2(0.08, 0.3) + vec2(in.misc.y * 5.0, in.misc.y * 3.0), 0.0);
     let r = length(in.uv);
     let soft = saturate(1.0 - r);
-    let a = in.misc.x * 0.8 * soft * smoothstep(0.35, 0.9, n.g * 0.8 + n.b * 0.4 + soft * 0.25);
+    let wisp = 0.5 * soft * smoothstep(0.35, 0.9, n.g * 0.8 + n.b * 0.4 + soft * 0.25);
+    let a = in.misc.x * select(wisp, smoothstep(0.0, 0.5, soft), in.misc.z > 0.5);
     let to_cam = view.world_position - in.world;
     let dist = length(to_cam);
     let V = to_cam / max(dist, 1.0e-4);
     let L = ocean.sun.xyz;
     let toward = pow(saturate(dot(-V, normalize(vec3(L.x, min(L.y, 0.3), L.z)))), 6.0);
     let amb = mix(ocean.horizon.rgb, ocean.zenith.rgb, 0.5) + ocean.glow.rgb * ocean.zenith.w * 0.15;
-    var col = vec3(0.93, 0.96, 1.0) * (amb * 0.8 + ocean.sun_color.rgb * (0.3 + 3.0 * toward));
+    var col = vec3(0.93, 0.96, 1.0) * (amb * 0.8 + ocean.sun_color.rgb * (0.3 + 3.0 * toward) + in.lamps * 0.6);
     col = mix(col, haze_color(-V), 1.0 - exp(-dist * ocean.deep.w));
     var o = finish(col);
     o.a = saturate(a);
