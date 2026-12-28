@@ -476,13 +476,14 @@ pub(crate) fn probe(
     extra: Res<SceneReport>,
     cat: Res<crate::snapshot::PoseCatalog>,
     target: Option<Res<ScaledTarget>>,
-    (adapter, cpu, pipes, pipelined, sprobe, sstats): (
+    (adapter, cpu, pipes, pipelined, sprobe, sstats, pace): (
         Option<Res<RenderAdapterInfo>>,
         Res<crate::cpu::CpuFrame>,
         Res<crate::snapshot::PipelineStats>,
         Option<Res<crate::pipelined::Pipelined>>,
         Res<StreamProbe>,
         Res<StreamStats>,
+        Res<crate::pace::PaceState>,
     ),
     (windows, meshes): (Query<&Window>, Query<(), With<Mesh3d>>),
     (lights, probes, mirrors, refl, point_lights): (
@@ -627,6 +628,7 @@ pub(crate) fn probe(
     let stris_mean = stris.iter().sum::<u64>() / stris.len().max(1) as u64;
     let (w, h, scale) = windows.iter().next().map(|w| (w.physical_width(), w.physical_height(), w.scale_factor())).unwrap_or_default();
     let mut r = we_quality::report::to_json(&timings.0, Some(&gov.0));
+    r["frame_pace"] = pace.to_json();
     r["engine_rev"] = serde_json::Value::from(crate::engine_rev());
     // CPU per frame (sampled frames after warmup) and what bounds the frame rate
     let cpu_rows = &p.cpu[WARMUP_FRAMES.min(p.cpu.len())..];

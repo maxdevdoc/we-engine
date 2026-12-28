@@ -37,6 +37,7 @@ mod mover;
 mod ocean;
 #[cfg(feature = "physics")]
 mod physics;
+mod pace;
 mod page;
 mod pipelined;
 pub mod prelude;
@@ -59,6 +60,7 @@ pub use character::{ActionPhase, BoneSocket, Character, CharacterEvent, Prop, sw
 pub use look::Look;
 pub use we_light::{Film, Wet};
 pub use mover::Mover;
+pub use pace::FramePace;
 pub use config::{Profile, RunConfig};
 pub use error::WeError;
 pub use footing::Footing;
@@ -361,6 +363,7 @@ impl Plugin for WeRuntimePlugin {
         snapshot::build(app);
         character::build(app);
         cpu::build(app);
+        pace::build(app);
         #[cfg(feature = "audio")]
         sound::build(app);
     }
