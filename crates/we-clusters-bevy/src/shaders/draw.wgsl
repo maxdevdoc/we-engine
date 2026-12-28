@@ -761,6 +761,13 @@ fn slot_average(mat: vec2<u32>, slot: u32) -> vec3<f32> {
     return texel * materials[base + min(slot, count - 1u)].base.rgb;
 }
 
+fn slot_occlusion(mat: vec2<u32>, slot: u32) -> f32 {
+    let count = mat.y >> 16u;
+    let base = mat.x - min(mat.y & 0xffu, count - 1u);
+    let r = textureSampleLevel(orm_tex, mat_sampler, vec2<f32>(0.5), layer_in(textureNumLayers(orm_tex), slot), 16.0).r;
+    return 1.0 + materials[base + min(slot, count - 1u)].misc.x * (r - 1.0);
+}
+
 // Solid models have a clean edge; leaves a hashed one (Wyman & McGuire): expected coverage = baked coverage at any
 // distance.
 fn card_hole(coverage: f32, pixel: vec2<f32>) -> bool {
@@ -813,14 +820,18 @@ fn fs_impostor(in: ImpOut) -> @location(0) vec4<f32> {
     let whole = batch.card.y != 0u;
     let own = whole && (flags & 2u) == 0u;
     var rgb = albedo.rgb * albedo.rgb;
+    let glows = max(batch.card_glow.r, max(batch.card_glow.g, batch.card_glow.b)) > 0.0;
+    var occlusion = select(1.0, baked.a, own && !glows);
     if (!own) {
         // Painted by the game: average colours of its textures. The picture of a model without materials says which
         // of the first three slots is where; otherwise (and for old impostors) one slot colours all of it.
         let slot = in.mat.y & 0xffu;
         if (whole && (flags & 4u) == 0u) {
+            occlusion = dot(rgb, vec3<f32>(slot_occlusion(in.mat, 0u), slot_occlusion(in.mat, 1u), slot_occlusion(in.mat, 2u))) / max(rgb.r + rgb.g + rgb.b, 1e-4);
             rgb = rgb.r * slot_average(in.mat, 0u) + rgb.g * slot_average(in.mat, 1u) + rgb.b * slot_average(in.mat, 2u);
         } else {
             rgb = slot_average(in.mat, slot);
+            occlusion = select(1.0, slot_occlusion(in.mat, slot), whole);
         }
     }
     let pbr = select(m.pbr.xyz, batch.card_pbr.xyz, own);
@@ -834,7 +845,7 @@ fn fs_impostor(in: ImpOut) -> @location(0) vec4<f32> {
     S.N = normalize(in.m0 * nm.x + in.m1 * nm.y + in.m2 * nm.z);
     S.Ng = S.N;
     finish_surface(rgb * in.color.rgb, pbr.y, pbr.x, pbr.z);
-    S.occlusion = 1.0;
+    S.occlusion = occlusion;
     S.emissive = select(m.emissive.rgb, batch.card_glow.rgb * baked.a, own);
     S.alpha = 1.0;
     S.receives_shadows = (flags & 1u) != 0u;

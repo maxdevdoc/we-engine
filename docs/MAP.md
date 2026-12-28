@@ -40,7 +40,7 @@ the repository is ~500k tokens of Rust and ~150k tokens of docs.
 |---|---|---|
 | `we` | # we — 3D games for the web (WebGPU PWA) written by agents | 8267 |
 | `we-cli` | `we`: build, serve and run the engine on real targets; every result is JSON, every failure a `WE-xxxx` code | 6885 |
-| `we-cluster` | `we-cluster`: offline cluster LOD DAG builder ("Nanite-lite" for WebGPU without 64-bit atomics) | 9192 |
+| `we-cluster` | `we-cluster`: offline cluster LOD DAG builder ("Nanite-lite" for WebGPU without 64-bit atomics) | 9214 |
 | `we-clusters-bevy` | `we-clusters-bevy`: GPU cluster LOD ("Nanite-lite") runtime for Bevy 0.20 on WebGPU. | 6227 |
 | `we-compat` | Browser compatibility layer of `we`. | 1330 |
 | `we-doc-examples` | Goal C9 ("all examples are tests"): the ```rust blocks of llms.txt and docs/agent-guide.md and the `we new` | 68 |
@@ -101,7 +101,7 @@ Open a file from this list at the part you need (`grep -n 'fn name'`, then read 
 | `src/character.rs` | 1477 | `we-cluster character`: skinned glTF meshes + an animation library -> one phone-sized `.glb` for the facade's |
 | `src/format.rs` | 926 | `.wecl` — cluster LOD runtime format, versions 1, 2 and 3. Spec: `docs/formats/wecl.md`. |
 | `src/foliage.rs` | 740 | Foliage-aware LOD: leaf cards (small disconnected components) cannot be simplified by edge |
-| `src/card.rs` | 498 | Model card: the far picture of a whole model (decision 0039). Every built model gets one unless it cannot |
+| `src/card.rs` | 502 | Model card: the far picture of a whole model (decision 0039). Every built model gets one unless it cannot |
 | `examples/render_cut.rs` | 497 | End-to-end GPU path, headless: `.wecl` sections uploaded as-is → compute LOD cut + frustum |
 | `src/main.rs` | 484 | `we-cluster` CLI. |
 | `src/tex.rs` | 473 | Textures for cluster meshes: decode (PNG/JPEG), resize, encode once to **UASTC** (Basis Universal, |
@@ -123,7 +123,7 @@ Open a file from this list at the part you need (`grep -n 'fn name'`, then read 
 | file | lines | what |
 |---|---|---|
 | `src/render.rs` | 3270 | Render-world side: GPU assets, per-view buffers, compute selection, indirect draws, shadows, stats. |
-| `src/shaders/draw.wgsl` | 852 | we-clusters-bevy: raster of the selected clusters (common.wgsl is prepended; the Rust side replaces |
+| `src/shaders/draw.wgsl` | 863 | we-clusters-bevy: raster of the selected clusters (common.wgsl is prepended; the Rust side replaces |
 | `src/lib.rs` | 674 | `we-clusters-bevy`: GPU cluster LOD ("Nanite-lite") runtime for Bevy 0.20 on WebGPU. |
 | `src/asset.rs` | 598 | `.wecl` as a Bevy asset: the file bytes are kept as-is (they are uploaded to storage buffers |
 | `src/stream.rs` | 569 | Streaming of cluster levels and texture mips by visibility (ADR 0025). |

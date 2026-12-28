@@ -5,7 +5,8 @@
 //!   the whole model and in its own colours: base colour factor × texture × vertex colour, alpha mask applied.
 //!   A model without materials is painted by the game: r, g, b then say where its slots 0, 1, 2 are.
 //!   Atlas 1 (`albedo`): rgb = √(linear colour), a = coverage. Atlas 2 (`normal`): rg = normal along the frame's
-//!   right/up axes (z ≥ 0 follows), b = height above the frame plane `h / radius · 0.5 + 0.5`, a = emissive mask.
+//!   right/up axes (z ≥ 0 follows), b = height above the frame plane `h / radius · 0.5 + 0.5`, a = ambient occlusion, or
+//!   the emissive mask of a model that glows.
 //!   Texels outside the outline are filled from their neighbours, so filtering never mixes in a background.
 //! * **Outline.** The card is not a square: 8 strips per frame ([`STRIPS`]) hug the silhouette, so the GPU does not
 //!   shade the empty corners. [`OUTLINE_WORDS`] words per frame.
@@ -170,12 +171,13 @@ struct Hit {
     emissive: [f32; 3],
     rough: f32,
     metal: f32,
+    occlusion: f32,
 }
-const MISS: Hit = Hit { z: f32::MIN, n: [0.0; 3], color: [0.0; 3], emissive: [0.0; 3], rough: 0.0, metal: 0.0 };
+const MISS: Hit = Hit { z: f32::MIN, n: [0.0; 3], color: [0.0; 3], emissive: [0.0; 3], rough: 0.0, metal: 0.0, occlusion: 1.0 };
 
-/// A frame resolved to texels: colour, coverage, frame-space normal xy, height, emissive colour.
+/// A frame resolved to texels: colour, coverage, frame-space normal xy, height, emissive colour, occlusion.
 struct Frame {
-    texels: Vec<([f32; 3], f32, [f32; 2], f32, [f32; 3])>,
+    texels: Vec<([f32; 3], f32, [f32; 2], f32, [f32; 3], f32)>,
     outline: [u32; OUTLINE_WORDS],
     /// Sums over the subsamples: roughness, metallic, count.
     pbr: [f64; 3],
@@ -231,7 +233,7 @@ fn raster(m: &SourceMesh, slots: &[Slot], l: &ImpostorLayout, d: [f32; 3]) -> Fr
                     std::array::from_fn(|c| a[0][c] * w[0] + a[1][c] * w[1] + a[2][c] * w[2])
                 };
                 let nrm = scale(normalize_or(mix(&|i| m.normals[i]), face), side);
-                let mut h = Hit { z, n: nrm, color: [1.0; 3], emissive: [0.0; 3], rough: 1.0, metal: 0.0 };
+                let mut h = Hit { z, n: nrm, color: [1.0; 3], emissive: [0.0; 3], rough: 1.0, metal: 0.0, occlusion: 1.0 };
                 if let Some(s) = slot {
                     let sample = |t: &Option<Mips>| -> [f32; 4] {
                         let Some(t) = t else { return [1.0; 4] };
@@ -257,6 +259,7 @@ fn raster(m: &SourceMesh, slots: &[Slot], l: &ImpostorLayout, d: [f32; 3]) -> Fr
                     h.emissive = std::array::from_fn(|c| em[c] * s.m.emissive[c]);
                     h.rough = s.m.roughness * orm[1];
                     h.metal = s.m.metallic * orm[2];
+                    h.occlusion = 1.0 + s.m.occlusion_strength * (orm[0] - 1.0);
                 }
                 if slots.is_empty() {
                     // the game paints it: remember which slot is where
@@ -274,7 +277,7 @@ fn raster(m: &SourceMesh, slots: &[Slot], l: &ImpostorLayout, d: [f32; 3]) -> Fr
     let mut texels = Vec::with_capacity(t * t);
     for y in 0..t {
         for x in 0..t {
-            let (mut c, mut nrm, mut z, mut em, mut cnt) = ([0.0f32; 3], [0.0f32; 3], 0.0, [0.0f32; 3], 0.0f32);
+            let (mut c, mut nrm, mut z, mut em, mut ao, mut cnt) = ([0.0f32; 3], [0.0f32; 3], 0.0, [0.0f32; 3], 0.0f32, 0.0f32);
             for s in 0..SS * SS {
                 let h = &buf[(y * SS + s / SS) * n + x * SS + s % SS];
                 if h.z == f32::MIN {
@@ -282,6 +285,7 @@ fn raster(m: &SourceMesh, slots: &[Slot], l: &ImpostorLayout, d: [f32; 3]) -> Fr
                 }
                 cnt += 1.0;
                 z += h.z;
+                ao += h.occlusion;
                 for i in 0..3 {
                     c[i] += h.color[i];
                     nrm[i] += h.n[i];
@@ -297,7 +301,7 @@ fn raster(m: &SourceMesh, slots: &[Slot], l: &ImpostorLayout, d: [f32; 3]) -> Fr
             let nl = 1.0 / (nx * nx + ny * ny + nz * nz).sqrt().max(1e-9);
             // mean length of the normals: see `mips`
             let agree = (crate::mesh::length(nrm) * i).min(1.0);
-            texels.push((scale(c, i * agree), cnt / (SS * SS) as f32, [nx * nl, ny * nl], z * i / l.radius, scale(em, i)));
+            texels.push((scale(c, i * agree), cnt / (SS * SS) as f32, [nx * nl, ny * nl], z * i / l.radius, scale(em, i), ao * i));
         }
     }
     let outline = outline(&(0..t).map(|y| {
@@ -439,7 +443,7 @@ fn bake(m: &SourceMesh, layout: ImpostorLayout, mut card: CardInfo, stem: &str) 
             let o = ((fy + i / t) * aw + fx + i % t) * 4;
             let c = p.0.map(|c| u(c.max(0.0).sqrt()));
             albedo[o..o + 4].copy_from_slice(&[c[0], c[1], c[2], u(p.1)]);
-            let e = if peak > 0.0 { lum(p.4) / peak } else { 0.0 };
+            let e = if peak > 0.0 { lum(p.4) / peak } else { p.5 };
             normal[o..o + 4].copy_from_slice(&[u(p.2[0] * 0.5 + 0.5), u(p.2[1] * 0.5 + 0.5), u(p.3 * 0.5 + 0.5), u(e)]);
         }
     }
@@ -452,7 +456,7 @@ fn bake(m: &SourceMesh, layout: ImpostorLayout, mut card: CardInfo, stem: &str) 
 /// disagree shorten their mean: leaves pointing every way catch less light than one smooth surface, so the colour is
 /// darkened by that length (level 0 has this from [`raster`]).
 pub fn mips(b: &ImpostorBake) -> [Vec<Rgba8>; 2] {
-    type Px = [f32; 9]; // linear colour, coverage, normal xyz, height, glow
+    type Px = [f32; 9]; // linear colour, coverage, normal xyz, height, occlusion or glow
     let w = b.width() as usize;
     let first = b.albedo.chunks_exact(4).zip(b.normal_depth.chunks_exact(4)).map(|(a, n)| {
         let f = |v: u8| v as f32 / 255.0;

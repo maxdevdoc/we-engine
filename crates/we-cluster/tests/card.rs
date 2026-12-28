@@ -122,3 +122,21 @@ fn pictures_carry_the_models_own_colours() {
     assert_eq!((last.w, mips[0].len()), (b.layout.grid, 6));
     near(last.px[((j * last.w + i) * 4) as usize], 0.78);
 }
+
+#[test]
+fn pictures_keep_the_occlusion_of_the_texture() {
+    let orm = |r: u8| Some(we_cluster::tex::Rgba8 { w: 1, h: 1, px: vec![r, 255, 255, 255] });
+    for (glow, want) in [([0.0; 3], 64u8), ([1.0; 3], 255)] {
+        let mut m = procgen::generate(procgen::Kind::Rock, 20_000, 1);
+        let mut s = Material { base_color: [1.0; 4], emissive: glow, ..Default::default() };
+        s.images[2] = orm(64);
+        m.materials = vec![s];
+        let mut o = BuildOptions::default();
+        o.card.tile = Some(16);
+        let b = build_wecl(&mut m, &o).unwrap().1.impostor.unwrap();
+        // alpha of the second atlas: occlusion, or where a glowing model glows
+        for (a, n) in b.albedo.chunks_exact(4).zip(b.normal_depth.chunks_exact(4)).filter(|(a, _)| a[3] == 255) {
+            assert_eq!(n[3], want, "coverage {}", a[3]);
+        }
+    }
+}
