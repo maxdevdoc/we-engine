@@ -491,6 +491,7 @@ fn enemies(
 `tour=0` (automated runs tour the poses by default, 5 s per leg; `tour=lap` one lap over the sampled frames: runs of different speed see the same views) · `hud=1` stats overlay ·
 `pipelined=0` (web default 1: render world of frame n runs before the main world of n+1, docs/decisions/0021) ·
 `gpuevery=N` GPU timestamps every N-th frame (iPhone profiles 8: timed frames are not overlapped by iOS Safari) ·
+`gpurest=1` time 8 times fewer frames once quality has settled, as a player's phone does (automated runs do not, ADR 0041) ·
 `gputime=0` no GPU timer · `govfeed=last` pre-ADR-0024 governor feed (A/B) · `taav=0|1|2|3` TAA resolve full/lean/lean+Catmull-Rom/copy (iPhone profiles: lean) ·
 `ui=1` panels may open in a measured run · `sound=1` sound files are heard in it · `saves=1` real saves in it · `simt=S` simulated seconds before a snapshot · `physlevel=N` pin the physics rung · `physgov=0` physics governor off.
 Native snapshot: `cargo run -- --pose cabin --out shots/cabin.png`. Native offline video (fixed 1/fps step, every

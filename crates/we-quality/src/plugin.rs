@@ -128,6 +128,9 @@ pub struct QualityPlugin {
     pub upscale_settings: crate::upscale::UpscaleSettings,
     /// GPU timestamps on every N-th frame only (profile `gpu_timing_every`; see [`crate::gpu_timing::GpuTimingEvery`]).
     pub gpu_timing_every: u32,
+    /// Time 8 times fewer frames once the quality has settled: on iOS a timed frame comes late (ADR 0041). Only with
+    /// `gpu_timing_every` > 1. Off for measurements, which need the samples.
+    pub gpu_timing_rests: bool,
     /// End-of-frame timestamp from a compute pass instead of the swapchain load/store pass (`?gpuend=compute`).
     pub gpu_end_compute: bool,
     /// A/B of ADR 0024 (`?govfeed=last`): feed the governor the newest GPU sample every frame, untagged (repeated
@@ -138,7 +141,7 @@ pub struct QualityPlugin {
 impl QualityPlugin {
     pub fn new(profile: DeviceProfile) -> Self {
         let every = profile.gpu_timing_every.unwrap_or(1).max(1);
-        QualityPlugin { profile, governor: true, gpu_timing: true, start_level: 0, overrides: KnobOverrides::default(), gpu_passes: false, upscale_settings: Default::default(), gpu_timing_every: every, gpu_end_compute: false, feed_last: false }
+        QualityPlugin { profile, governor: true, gpu_timing: true, start_level: 0, overrides: KnobOverrides::default(), gpu_passes: false, upscale_settings: Default::default(), gpu_timing_every: every, gpu_timing_rests: false, gpu_end_compute: false, feed_last: false }
     }
 }
 
@@ -164,6 +167,7 @@ impl Plugin for QualityPlugin {
             .init_resource::<FreshGpu>()
             .init_resource::<FrameDivisor>()
             .insert_resource(FeedLast(self.feed_last))
+            .insert_resource(TimingRest { on: self.gpu_timing_rests && self.gpu_timing_every > 1, ..default() })
             .configure_sets(Update, (QualitySystems::Measure, QualitySystems::Govern, QualitySystems::Apply).chain())
             .add_systems(Update, measure.in_set(QualitySystems::Measure))
             .add_systems(Update, govern.in_set(QualitySystems::Govern))
@@ -196,6 +200,35 @@ impl Plugin for QualityPlugin {
 
 #[derive(Resource)]
 pub(crate) struct FeedLast(bool);
+
+/// Seconds without a knob change after which frames are timed rarely.
+const REST_AFTER_S: f32 = 15.0;
+
+/// When to time frames rarely ([`QualityPlugin::gpu_timing_rests`]).
+#[derive(Resource, Default)]
+pub(crate) struct TimingRest {
+    on: bool,
+    epoch: u64,
+    quiet_s: f32,
+}
+
+impl TimingRest {
+    fn frame(&mut self, epoch: u64, dt_s: f32) -> bool {
+        self.quiet_s = if epoch == self.epoch { self.quiet_s + dt_s.min(0.25) } else { 0.0 };
+        self.epoch = epoch;
+        self.on && self.quiet_s > REST_AFTER_S
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn timing_rests_until_a_knob_changes() {
+    let mut r = TimingRest { on: true, ..default() };
+    let run = |r: &mut TimingRest, epoch, frames| (0..frames).map(|_| r.frame(epoch, 1.0 / 60.0)).last().unwrap();
+    assert!(!run(&mut r, 0, 600) && run(&mut r, 0, 600));
+    assert!(!run(&mut r, 1, 1) && !run(&mut r, 1, 600) && run(&mut r, 1, 600));
+    assert!(!run(&mut TimingRest::default(), 0, 6000));
+}
 
 /// GPU samples that arrived this frame, with their knob epoch (fed to the governor one by one).
 #[derive(Resource, Default)]
@@ -255,7 +288,7 @@ fn govern(
     fresh: Res<FreshGpu>,
     shared: Option<Res<GpuTimingShared>>,
     mut carry: Local<f32>,
-    (feed_last, divisor): (Res<FeedLast>, Res<FrameDivisor>),
+    (feed_last, divisor, mut rest): (Res<FeedLast>, Res<FrameDivisor>, ResMut<TimingRest>),
     mut wall: Local<Option<bevy::platform::time::Instant>>,
 ) {
     new.0.clear();
@@ -270,6 +303,10 @@ fn govern(
     };
     publish(&gov);
     let dt = time.delta_secs();
+    let resting = rest.frame(gov.epoch(), dt);
+    if let Some(sh) = &shared {
+        sh.0.lock().unwrap().rest = resting;
+    }
     if dt <= 0.0 || t.frames < 2 {
         return;
     }

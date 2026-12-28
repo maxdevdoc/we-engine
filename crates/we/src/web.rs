@@ -92,13 +92,13 @@ const rafMode = Q.get('raf') || '';
 const mc = new MessageChannel(); const mq = []; let batch = 0; mc.port1.onmessage = () => { batch++; const q = mq.splice(0); for (const f of q) f(); };
 // Frame pace (decision 0040): with paceMs > 0 a rendering update comes to nothing until that many ms have passed since
 // the last drawn one. Decided once per rAF timestamp, so all callbacks of a frame stay together; a callback put off
-// keeps the id its owner may cancel.
+// keeps the id its owner may cancel. A timestamp that went back never holds a frame.
 let paceMs = 0, paceTs = -1, paceLast = -1e9, paceGo = true, rafId = 1e6; const rafs = new Map();
 const cancel0 = cancelAnimationFrame.bind(window);
 window.cancelAnimationFrame = id => { if (rafs.has(id)) { cancel0(rafs.get(id)); rafs.delete(id); } else cancel0(id); };
 window.requestAnimationFrame = cb => { const id = ++rafId;
   const go = ts => {
-    if (ts !== paceTs) { paceTs = ts; paceGo = ts - paceLast >= paceMs; if (paceGo) paceLast = ts; }
+    if (ts !== paceTs) { paceTs = ts; paceGo = !(ts >= paceLast && ts - paceLast < paceMs); if (paceGo) paceLast = ts; }
     if (!paceGo) { rafs.set(id, raf0(go)); return; }
     rafs.delete(id);
     if (rafMode === 'task') { mq.push(() => frameCb(cb, ts)); mc.port2.postMessage(0); } else frameCb(cb, ts); };
