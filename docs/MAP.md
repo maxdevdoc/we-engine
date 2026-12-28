@@ -280,3 +280,4 @@ The title is the conclusion. Read a record only when you change what it decided.
 - `0040` A hot phone draws at an even 30 fps instead of an uneven 60 (1k tokens)
 - `0041` A player's phone times the GPU rarely once quality has settled (1k tokens)
 - `0042` A livelier sea: baked small waves, foam that stays, lamps, boats (1k tokens)
+- `0043` The stall a minute in: Safari recompiles the game; nothing shipped against it (1k tokens)
