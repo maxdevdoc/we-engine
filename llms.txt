@@ -476,7 +476,7 @@ fn enemies(
 
 ## Page flags (`we run --query 'k=v&..'`; native `cargo run -- --k v`)
 `pose=<name>` pin camera (controls off, fixed 60 Hz virtual time) · `snapshot=1` capture PNG at `w=640&h=360` ·
-`profile=<id>` · `gov=0` · `level=N` start rung · `knobs=res:0.75,lod:2,shadow:1024,casc:2,fog:medium,msaa:4,refl:medium,pshadow:2,psize:1024,sfilter:gauss|hw,fx:high`
+`profile=<id>` · `gov=0` · `cards=0` far models as meshes · `level=N` start rung · `knobs=res:0.75,lod:2,shadow:1024,casc:2,fog:medium,msaa:4,refl:medium,pshadow:2,psize:1024,sfilter:gauss|hw,fx:high`
 (pin quality knobs, any subset; snapshots honour them) · `phys=hz:60,sub:6,it:3,def:4,freeze:40` · `texfmt=astc|bc7|etc2|rgba` ·
 `emu=828x1792` (canvas of a phone's physical pixels) · `scale=0.5` pin the internal resolution · `upscale=off|taa`
 (temporal upscaling; also `knobs=…,up:taa`) · `shadowcache=0` draw every shadow caster every frame (A/B) · `hiz=0|1|auto` occlusion culling of clusters (default auto) · `passes=1` · `frames=600` frames sampled after the scene is ready ·
@@ -494,13 +494,16 @@ frame piped to ffmpeg H.264, then exit): `cargo run -- --video out.mp4 --fps 30 
   gets `out.wehf`, its height grid (the `Heightfield` loads it, not the whole mesh); your own terrain:
   `we-cluster build ground.glb -o ground.wecl --heightfield` or `we-cluster heightfield ground.wecl`.
 - `we-cluster build in.glb -o out.wecl [--foliage 'leaf*'] [--no-impostor]` — your glTF -> cluster LOD DAG.
-  Foliage (leaf cards) gets an alpha-tested path and far impostors (atlas `.wetex` + `.ktx2` next to the .wecl, keep
-  them together; older files with PNG atlases: `we-cluster atlas file.wecl` converts them).
+  Every model also gets a **card**: pictures from 64 sides (atlas `.wetex` + `.ktx2` next to the .wecl, keep them
+  together). Far copies are drawn as one flat piece cut to the outline; nothing to set up. The command prints `card: …`
+  or `card: none (why)`: terrain, grass, flat and very simple models stay meshes. Models built by an older engine keep
+  working without a card; build them again to get one. `--no-impostor` = no card, `?cards=0` = compare without.
+  Foliage (leaf cards) gets an alpha-tested path. Old files with PNG atlases: `we-cluster atlas file.wecl` converts them.
   `--collider` also writes `out.wecol` for `SolidMesh` (2 cm, `--collider-error`; leaves named by `--foliage` are left out).
   Grass: `--grass 'blade*'` (names of the blade meshes/materials; glTF `extras.we_foliage: false` would override it).
   Without it thin blades are simplified as solid geometry and vanish by ~9 m (a 600-blade patch drops to 37
   triangles); with it far levels keep fewer, wider single-triangle blades with the same total area (same patch:
-  4800 -> 300 -> 150 -> 75 triangles, coverage kept, never taller, no impostor). Leaf-card tuning: `--max-card-radius 0.05`.
+  4800 -> 300 -> 150 -> 75 triangles, coverage kept, never taller, no card). Leaf-card tuning: `--max-card-radius 0.05`.
   The glTF materials come along: factors in the .wecl, textures as `out.base|normal|orm|emissive.wetex` (one array
   layer per material; `--max-texture 2048`, `--no-textures`); spawn with `ClusterMaterial::asset()` or no material.
 - Textures: `we-cluster texgen --preset bark|rock|ground|leaf|needles|planks[,..] --name stem -o web/assets` (procedural,

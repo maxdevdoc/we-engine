@@ -16,6 +16,7 @@
 //! the `lod` sphere), so the per-cluster test of [`crate::cut`] selects a consistent cut.
 
 use crate::foliage::{self, FoliageOptions, FoliageStats};
+use crate::card::{CardInfo, CardOptions};
 use crate::impostor::ImpostorBake;
 use crate::mesh::SourceMesh;
 use meshopt::{ClodMesh, SimplifyVertex, VertexDataAdapter, clod_build, clod_default_config};
@@ -38,6 +39,8 @@ pub struct BuildOptions {
     pub protect_uv_seams: bool,
     /// Foliage branch (cards thinned with area preservation + impostor root), see [`crate::foliage`].
     pub foliage: FoliageOptions,
+    /// Far picture of the whole model, see [`crate::card`].
+    pub card: CardOptions,
 }
 
 impl Default for BuildOptions {
@@ -50,6 +53,7 @@ impl Default for BuildOptions {
             uv_weight: 0.5,
             protect_uv_seams: true,
             foliage: FoliageOptions::default(),
+            card: CardOptions::default(),
         }
     }
 }
@@ -111,8 +115,11 @@ pub struct ClusterDag {
     /// Source triangles classified as foliage cards (0 = no foliage branch).
     pub foliage_triangles: u32,
     pub foliage_stats: Option<FoliageStats>,
-    /// Baked impostor of the foliage branch root, if any.
+    /// Baked pictures: of the whole model (then `card` is set) or of the foliage branch root.
     pub impostor: Option<ImpostorBake>,
+    pub card: Option<CardInfo>,
+    /// Why [`crate::build_wecl`] made no card.
+    pub no_card: &'static str,
 }
 
 impl ClusterDag {
@@ -146,6 +153,8 @@ fn empty_dag(mesh: &SourceMesh, opts: &BuildOptions) -> ClusterDag {
         foliage_triangles: 0,
         foliage_stats: None,
         impostor: None,
+        card: None,
+        no_card: "",
     }
 }
 

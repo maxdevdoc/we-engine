@@ -101,7 +101,7 @@ fn hiz_wgsl(multisampled: bool) -> String {
 }
 
 const VIEW_BYTES: u64 = 528;
-const BATCH_BYTES: u64 = 112;
+const BATCH_BYTES: u64 = 160;
 /// One material slot record (`MaterialSlot` in common.wgsl).
 const MATERIAL_BYTES: u64 = 64;
 const INSTANCE_BYTES: u64 = 160;
@@ -184,6 +184,8 @@ pub(crate) struct GpuWecl {
     attr_first: Option<u32>,
     impostor: Option<WeclImpostor>,
     impostor_slot: u32,
+    /// First word of the card outline in `vertices`.
+    outline_first: u32,
     /// Level number of the finest resident level (streaming: its clusters are leaves, select.wgsl).
     finest_level: u32,
     /// More levels resident than the base: the finest one may be evicted.
@@ -226,7 +228,10 @@ impl RenderAsset for GpuWecl {
         let mk = |label: &str, size: u64| device.create_buffer(&BufferDescriptor { label: Some(label), size: storage_size(size), usage, mapped_at_creation: false });
         let (nc, nv, ni) = (h.cluster_count as u64, h.vertex_count as u64, h.index_bytes as u64);
         let has_attrs = h.attrs_offset != 0;
-        let vbytes = nv * 12 + if has_attrs { nv * 4 } else { 0 };
+        // vertices, their attributes, then the outline of the model card
+        let outline_at = nv * 12 + if has_attrs { nv * 4 } else { 0 };
+        let outline: &[u32] = a.impostor.as_ref().and_then(|i| i.card.as_ref()).map_or(&[], |c| &c.outline);
+        let vbytes = outline_at + outline.len() as u64 * 4;
         let clusters = mk("wecl_clusters", nc * 80);
         let vertices = mk("wecl_vertices", vbytes);
         let indices = mk("wecl_indices", ni);
@@ -250,6 +255,7 @@ impl RenderAsset for GpuWecl {
         if has_attrs {
             write(&vertices, nv * 12 + pv * 4, sec(h.attrs_offset, pv * 4, nv * 4));
         }
+        write(&vertices, outline_at, &outline.iter().flat_map(|w| w.to_le_bytes()).collect::<Vec<u8>>());
         // index sections are 4-byte multiples per level; the common prefix is too
         let pi = pi & !3;
         write(&indices, pi, sec(h.indices_offset, pi, ni));
@@ -288,6 +294,7 @@ impl RenderAsset for GpuWecl {
             attr_first: has_attrs.then_some((nv * 3) as u32),
             impostor: a.impostor.clone(),
             impostor_slot: a.impostor_slot,
+            outline_first: (outline_at / 4) as u32,
             finest_level: if a.is_complete() { 0 } else { a.finest_level() },
             evictable: a.resident_levels() > a.base_levels(),
         })
@@ -310,6 +317,8 @@ struct InstanceCpu {
     mat_base: u32,
     mat_count: u32,
     receives_shadows: bool,
+    /// `CARD_*` bits: may turn into its card, and how the card takes its colour.
+    card: u32,
     casts_shadows: bool,
     /// Moved within the last [`DYNAMIC_FRAMES`] frames: drawn into shadow maps every frame, never cached.
     dynamic: bool,
@@ -339,6 +348,9 @@ struct Extracted {
     /// Baked indirect light: the shader's four vectors (w of the first = strength before exposure), grid, cubemap.
     baked: Option<([Vec4; 4], AssetId<Image>, AssetId<Image>)>,
     atlases: HashMap<AssetId<WeclAsset>, (AssetId<Image>, AssetId<Image>)>,
+    /// Assets whose atlas is still loading: their far instances wait for the card. Drawn as meshes meanwhile, a
+    /// forest would size the index buffers for a load no later frame has (iPhone 11: +60 MB peak).
+    atlases_loading: Vec<AssetId<WeclAsset>>,
     /// `ClusterLodScale` of cameras, by render entity.
     lod_scales: HashMap<Entity, f32>,
     /// Extraction counter and the frame each instance last moved (dynamic shadow casters).
@@ -354,6 +366,59 @@ impl Drop for CpuTimer {
     fn drop(&mut self) {
         self.1.store(self.0.elapsed().as_micros().min(u32::MAX as u128) as u32, std::sync::atomic::Ordering::Relaxed);
     }
+}
+
+/// Instance flag bits (the shader reads the tint ones) (bit 0: receives shadows).
+const CARD_ALLOWED: u32 = 8;
+/// The instance has its own `ClusterMaterial`: tint the picture with it ...
+const CARD_TINT: u32 = 2;
+/// ... instead of the colours baked from the asset's materials.
+const CARD_PLAIN: u32 = 4;
+/// A solid model with a texture set by the game: the picture knows only its average colour, so it waits until the
+/// texture is that small on the screen too.
+const CARD_LATE: u32 = 16;
+
+/// Card bits of an instance. `own`: it wears the asset's materials.
+fn card_flags(a: &WeclAsset, own: bool, textured: bool) -> u32 {
+    let Some(c) = a.impostor.as_ref().and_then(|i| i.card.as_ref()) else { return 0 };
+    if own {
+        return CARD_ALLOWED;
+    }
+    let plain = if a.materials.is_some() { CARD_PLAIN } else { 0 };
+    CARD_ALLOWED | CARD_TINT | plain | if textured && c.px_limit > 0.0 { CARD_LATE } else { 0 }
+}
+
+/// How a view judges cards: LOD camera, pixel threshold, and where the picture is seen from (the camera, or the light
+/// of a shadow view; w = 0: a direction).
+#[derive(Clone, Copy, Default)]
+struct CardView {
+    eye: Vec3,
+    /// Pixels per unit of `error / distance`.
+    px: f32,
+    znear: f32,
+    threshold: f32,
+    viewer: Vec4,
+}
+
+impl CardView {
+    fn new(lod: &LodParams, threshold: f32, viewer: Vec4) -> CardView {
+        CardView { eye: lod.eye, px: lod.proj_scale * 0.5 * lod.viewport_h, znear: lod.znear, threshold: threshold.max(0.01), viewer }
+    }
+}
+
+/// Is the picture of this instance good enough in this view? There are none from below the model's horizon.
+fn card_active(i: &InstanceCpu, imp: &WeclImpostor, c: &crate::WeclCard, v: &CardView) -> bool {
+    if i.card & CARD_ALLOWED == 0 {
+        return false;
+    }
+    let limit = if c.px_limit > 0.0 { v.threshold.min(c.px_limit * if i.card & CARD_LATE != 0 { 1.0 / 3.0 } else { 1.0 }) } else { v.threshold };
+    let eye = i.mesh_from_world.transform_point3(v.eye);
+    let distance = (eye.distance(imp.centre) - imp.radius).max(v.znear);
+    if c.error / distance * v.px > limit {
+        return false;
+    }
+    let d = if v.viewer.w > 0.5 { i.mesh_from_world.transform_point3(v.viewer.truncate()) - imp.centre } else { i.mesh_from_world.transform_vector3(v.viewer.truncate()) };
+    d.y > -0.2 * d.length()
 }
 
 fn slot_record(s: &ClusterSlot, normal_scale: f32, occlusion: f32, flags: u32) -> [Vec4; 4] {
@@ -399,7 +464,7 @@ fn extract_clusters(
     settings: Extract<Res<ClusterSettings>>,
     ambient: Extract<Option<Res<GlobalAmbientLight>>>,
     baked: Extract<(Option<Res<crate::BakedLight>>, Res<Assets<crate::BakedLightAsset>>)>,
-    atlases: Extract<Res<ImpostorAtlases>>,
+    (atlases, server): (Extract<Res<ImpostorAtlases>>, Extract<Res<AssetServer>>),
     asset_mats: Extract<Res<AssetMaterials>>,
     lod_scales: Extract<Query<(&bevy::render::sync_world::RenderEntity, &ClusterLodScale)>>,
 ) {
@@ -500,6 +565,7 @@ fn extract_clusters(
             mat_base,
             mat_count: n,
             receives_shadows: !no_receive,
+            card: card_flags(a, table.is_some(), textures.base_color.is_some()),
             casts_shadows: !no_cast && !(all_foliage && small),
             dynamic,
         });
@@ -515,6 +581,7 @@ fn extract_clusters(
     let mut batches: Vec<_> = map.into_iter().collect();
     batches.sort_by_cached_key(|(k, _)| (k.double_sided, k.masked, k.triplanar, format!("{:?}{:?}", k.asset, k.textures)));
     ex.atlases = batches.iter().filter_map(|(k, _)| atlases.ready(k.asset).map(|ids| (k.asset, ids))).collect();
+    ex.atlases_loading = batches.iter().map(|(k, _)| k.asset).filter(|a| atlases.is_loading(*a, &server)).collect();
     ex.batches = batches;
     ex.materials = materials;
     ex.settings = settings.clone();
@@ -654,6 +721,7 @@ struct BatchGpu {
 
 struct ViewGpu {
     kind: ViewKind,
+    card_view: CardView,
     view_uniform: Buffer,
     lights_uniform: Option<Buffer>,
     /// Main views: group 1 (lights uniform, Bevy's directional/spot shadow texture, compare sampler, tonemapping
@@ -1579,6 +1647,7 @@ fn prepare_clusters(
             post,
             &hiz_u,
         );
+        vg.card_view = CardView::new(&lod, threshold, lod.eye.extend(1.0));
         queue.write_buffer(&vg.view_uniform, 0, &bytes);
 
         // Lights uniform: cascades of the shading directional light for this camera + point/spot lights.
@@ -1907,6 +1976,7 @@ fn prepare_clusters(
             [0, 0, 0, 0],
             &HizUniform::default(),
         );
+        vg.card_view = CardView::new(&main_lod, settings.threshold_px * settings.shadow_threshold_scale.max(1.0), bill);
         queue.write_buffer(&vg.view_uniform, 0, &bytes);
         // the other faces of a point light: own matrices, the leader's planes (unused when drawing)
         let others: &[Entity] = match target {
@@ -1978,7 +2048,27 @@ fn prepare_clusters(
             if visible.is_empty() {
                 continue;
             }
+            // Far models draw as their cards: chosen here, whole instances at a time, so their clusters never reach
+            // the GPU selection. Meshes first, cards after them in the instance buffer.
+            let atlas = settings.impostors.then(|| ex.atlases.get(&key.asset)).flatten().and_then(|(a, n)| {
+                let (a, n) = (gpu_images.get(*a)?, gpu_images.get(*n)?);
+                (a.texture_descriptor.mip_level_count > 1 && n.texture_descriptor.mip_level_count > 1).then_some((a, n))
+            });
+            let waiting = atlas.is_none() && settings.impostors && ex.atlases_loading.contains(&key.asset);
+            let card = gpu.impostor.as_ref().filter(|_| atlas.is_some() || waiting).and_then(|i| Some((i, i.card.as_ref()?)));
+            let (mut cards, meshes): (Vec<&InstanceCpu>, Vec<&InstanceCpu>) =
+                visible.into_iter().partition(|i| card.is_some_and(|(imp, c)| card_active(i, imp, c, &vg.card_view)));
+            if waiting {
+                cards.clear();
+            }
+            // near to far: a card hides the ones behind it before they are shaded
+            cards.sort_by_cached_key(|i| i.sphere.truncate().distance_squared(vg.card_view.eye).to_bits());
+            let n_mesh = meshes.len() as u64;
+            let visible: Vec<&InstanceCpu> = meshes.into_iter().chain(cards).collect();
             let n = visible.len() as u64;
+            if n == 0 {
+                continue;
+            }
             // Pipeline variant of this batch in this view (created once).
             let dk = if shadow {
                 DrawKey::Shadow { double_sided: key.double_sided, indexed: settings.indexed, masked: key.masked, triplanar: key.triplanar }
@@ -1999,8 +2089,8 @@ fn prepare_clusters(
             }
             let bg = vg.batches.entry(*key).or_insert_with(|| new_batch(&device));
             grow_buffer(&device, &mut bg.instances, &mut bg.instance_cap, n, INSTANCE_BYTES, BufferUsages::STORAGE | BufferUsages::COPY_DST, "we_clusters_instances");
-            grow_buffer(&device, &mut bg.impostors, &mut bg.impostor_cap, n, 4, BufferUsages::STORAGE, "we_clusters_impostors");
-            let want_visible = (n * gpu.cluster_count as u64).min(settings.max_visible_clusters_per_batch.clamp(1, 1 << 20) as u64);
+            grow_buffer(&device, &mut bg.impostors, &mut bg.impostor_cap, n, 4, BufferUsages::STORAGE | BufferUsages::COPY_DST, "we_clusters_impostors");
+            let want_visible = (n_mesh * gpu.cluster_count as u64).min(settings.max_visible_clusters_per_batch.clamp(1, 1 << 20) as u64);
             grow_buffer(&device, &mut bg.visible, &mut bg.visible_cap, want_visible, 12, BufferUsages::STORAGE, "we_clusters_visible");
             let capacity = want_visible.min(bg.visible_cap) as u32;
             if vg.hiz_on {
@@ -2030,9 +2120,12 @@ fn prepare_clusters(
             let mut ib = Bytes::default();
             for i in &visible {
                 ib.m4(&i.world_from_mesh).m4(&i.mesh_from_world).v4(i.color);
-                ib.f(i.max_scale).u(i.mat_base).u(i.mat_count).u(i.receives_shadows as u32);
+                ib.f(i.max_scale).u(i.mat_base).u(i.mat_count).u(i.receives_shadows as u32 | i.card);
             }
             queue.write_buffer(&bg.instances, 0, &ib.0);
+            if n > n_mesh {
+                queue.write_buffer(&bg.impostors, 0, &(n_mesh as u32..n as u32).flat_map(u32::to_le_bytes).collect::<Vec<u8>>());
+            }
 
             // Material textures (bind group 2): 2D-array views of the batch's images; missing or still
             // loading maps -> neutral 1×1 (white / flat normal).
@@ -2072,13 +2165,7 @@ fn prepare_clusters(
             // Impostor atlas (bind group 3) when the asset has one and both mipped images are on the GPU.
             let (mut imp_sphere, mut imp_grid) = (Vec4::ZERO, Vec4::ZERO);
             let mut atlas_key = 0;
-            if settings.impostors
-                && let Some(imp) = &gpu.impostor
-                && let Some((a, nrm)) = ex.atlases.get(&key.asset)
-                && let (Some(ga), Some(gn)) = (gpu_images.get(*a), gpu_images.get(*nrm))
-                && ga.texture_descriptor.mip_level_count > 1
-                && gn.texture_descriptor.mip_level_count > 1
-            {
+            if let (Some(imp), Some((ga, gn))) = (&gpu.impostor, atlas) {
                 imp_sphere = imp.centre.extend(imp.radius);
                 imp_grid = Vec4::new(imp.grid as f32, imp.tile as f32, imp.atlas_width as f32, imp.atlas_height as f32);
                 atlas_key = key_of(&(ga.texture.id(), gn.texture.id(), ga.sampler.id())) | 1;
@@ -2112,14 +2199,20 @@ fn prepare_clusters(
                 .u(gpu.finest_level)
                 .u(gpu.evictable as u32 * settings.stream_keep_feedback as u32)
                 .v4(Vec4::new(gpu.uv_origin.x, gpu.uv_origin.y, gpu.uv_step.x, gpu.uv_step.y));
+            let card = card.filter(|_| atlas_key != 0);
+            bb.u(gpu.outline_first).u(card.is_some() as u32).u(0).u(0);
+            match card {
+                Some((_, c)) => bb.v4(Vec4::new(c.roughness, c.metallic, c.reflectance, c.reach)).v4(c.emissive.extend(c.px_limit)),
+                None => bb.v4(Vec4::ZERO).v4(Vec4::ZERO),
+            };
             debug_assert_eq!(bb.0.len() as u64, BATCH_BYTES);
             queue.write_buffer(&bg.batch_uniform, 0, &bb.0);
             let mut ab = Bytes::default();
             ab.u(0).u(1).u(0).u(0).u(0); // drawIndexedIndirect
             ab.u(0).u(0).u(1); // dispatch (expand)
             ab.u(gpu.max_cluster_triangles * 3).u(0).u(0).u(0); // drawIndirect (v1 path)
-            ab.u(6).u(0).u(0).u(0); // drawIndirect (impostors)
-            ab.u(0).u(0).u(u32::MAX).u(0).u(0).u(0).u(0).u(0); // counters
+            ab.u(if card.is_some() { 48 } else { 6 }).u(0).u(0).u(0); // drawIndirect (impostors: 8 strips or a square)
+            ab.u(0).u(0).u(u32::MAX).u(0).u(0).u(0).u((n - n_mesh) as u32).u(0); // counters (cards are listed already)
             ab.u(0).u(0).u(0).u(0); // streaming feedback (want, keep), occlusion stats (late, culled triangles)
             ab.u(0).u(1).u(0).u(0).u(0); // drawIndexedIndirect (late pass)
             ab.u(0).u(0).u(0); // expand range, early slots
@@ -2191,7 +2284,7 @@ fn prepare_clusters(
             bg.draw_bg = Some(main_bg);
             bg.face_draw_bgs = face_bgs;
             }
-            bg.dispatch = UVec2::new(gpu.cluster_count.div_ceil(WORKGROUP), n as u32);
+            bg.dispatch = UVec2::new(gpu.cluster_count.div_ceil(WORKGROUP), n_mesh as u32);
             bg.stats_slot = Some(slot);
             bg.faces = face_planes.iter().enumerate().fold(if face_planes.is_empty() { !0 } else { 0 }, |m, (i, f)| {
                 m | (visible.iter().any(|v| f.iter().all(|p| p.truncate().dot(v.sphere.truncate()) + p.w >= -v.sphere.w)) as u8) << i
@@ -2330,6 +2423,7 @@ fn new_cache(device: &RenderDevice, blit_layout: &BindGroupLayout, size: u32, ki
 fn new_view_gpu(device: &RenderDevice, kind: ViewKind, frame: u64) -> ViewGpu {
     ViewGpu {
         kind,
+        card_view: CardView::default(),
         view_uniform: device.create_buffer(&BufferDescriptor {
             label: Some("we_clusters_view"),
             size: VIEW_BYTES,

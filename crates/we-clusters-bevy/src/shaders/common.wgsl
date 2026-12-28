@@ -38,6 +38,10 @@ struct Batch {
     attr: vec4<u32>,           // x: first attribute word in `vertices` (0xffffffff: none), y: impostor material slot,
                                // z: finest resident level (streaming, 0 = complete), w: 1 = count `keep` (eviction feedback)
     uv: vec4<f32>,             // uv = uv.xy + q * uv.zw (q = u16 from the vertex)
+    // Card of the whole model (decision 0039)
+    card: vec4<u32>,           // x: first outline word in `vertices`, y: 1 = the atlas shows the whole model
+    card_pbr: vec4<f32>,       // perceptual roughness, metallic, reflectance, how far in front of the centre the card stands
+    card_glow: vec4<f32>,      // emissive colour at mask 1, w = most pixels the error may take (0 = the LOD threshold)
 }
 
 struct Instance {
@@ -45,7 +49,7 @@ struct Instance {
     mesh_from_world: mat4x4<f32>,
     color: vec4<f32>,          // linear tint (per-instance variation) multiplying every slot's base colour
     misc: vec4<f32>,           // x: max axis scale (cull sphere radius scale), y: first material slot record
-                               // (bitcast u32), z: slot count (bitcast u32), w: flags (bitcast u32, bit 0: receives shadows)
+                               // (bitcast u32), z: slot count (bitcast u32), w: flags (bitcast u32): 1 receives shadows, others `CARD_*` in render.rs
 }
 
 // One material slot (glTF metallic-roughness factors), 64 bytes; `materials[inst.misc.y + slot]`.

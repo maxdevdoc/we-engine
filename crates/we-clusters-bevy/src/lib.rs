@@ -31,7 +31,7 @@ pub mod stream;
 pub mod texture;
 pub mod wecl_layout;
 
-pub use asset::{WeclAsset, WeclHeader, WeclHeights, WeclImpostor, WeclLevel, WeclLoader, WeclMaterials, WeclPage, WeclSlot};
+pub use asset::{WeclAsset, WeclHeader, WeclCard, WeclHeights, WeclImpostor, WeclLevel, WeclLoader, WeclMaterials, WeclPage, WeclSlot};
 pub use baked::{BakedLight, BakedLightAsset, WegiLoader};
 pub use stream::{ClusterStreaming, StreamStats};
 pub use texture::WetexLoader;
@@ -216,7 +216,7 @@ pub struct ClusterSettings {
     /// Index buffer limit per batch and view, in triangles (the buffer grows on demand up to this;
     /// clusters past it are dropped and counted in [`ClusterStats::overflow`]).
     pub max_triangles_per_batch: u32,
-    /// Draw `.wecl` v2 impostor roots as billboards (needs the atlas PNGs next to the `.wecl`).
+    /// Draw far models as their cards (decision 0039) and `.wecl` v2 impostor roots as billboards; off = always meshes.
     pub impostors: bool,
     /// Cast into Bevy's directional (cascade) and spot shadow maps and sample them when shading.
     pub shadows: bool,
@@ -548,6 +548,12 @@ impl ImpostorAtlases {
     /// Image asset ids of the atlas of `asset`, once it is ready to sample.
     pub fn ready(&self, asset: AssetId<WeclAsset>) -> Option<(AssetId<Image>, AssetId<Image>)> {
         self.map.get(&asset).filter(|a| a.mipped == [true, true]).map(|a| (a.albedo.id(), a.normal.id()))
+    }
+
+    /// The atlas of `asset` is on its way (not ready, not failed).
+    pub(crate) fn is_loading(&self, asset: AssetId<WeclAsset>, server: &AssetServer) -> bool {
+        let failed = |h: &Handle<Image>| matches!(server.get_load_state(h.id()), Some(bevy::asset::LoadState::Failed(_)));
+        self.map.get(&asset).is_some_and(|a| a.mipped != [true, true] && !failed(&a.albedo) && !failed(&a.normal))
     }
 
     /// Atlases requested but not ready to sample yet (loading or CPU mips pending; failed loads don't count).

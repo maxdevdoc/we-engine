@@ -32,7 +32,7 @@ use `--poses start,lake` or `--skip-flip`.
 ```sh
 we new mygame            # in any folder; prints JSON with `next` commands
 cd mygame
-sh tools/gen-assets.sh   # terrain (0.4 M tris), 2 rocks (0.1 M), 2 trees (60 k, foliage + impostors)
+sh tools/gen-assets.sh   # terrain (0.4 M tris), 2 rocks (0.1 M), 2 trees (60 k, foliage + far cards)
 cargo run                # native window: quickest way to see the scene (click to grab the mouse, Esc frees)
 ```
 The crate depends on the engine by path, shares the engine's `target/` (.cargo/config.toml) and starts with the

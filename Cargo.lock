@@ -5871,6 +5871,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "valley-spike"
+version = "0.0.0"
+dependencies = [
+ "bevy",
+ "we",
+]
+
+[[package]]
 name = "valuable"
 version = "0.1.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"

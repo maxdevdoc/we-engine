@@ -130,6 +130,7 @@ fn main() {
         opts.foliage.error_scale = arg("--foliage-error", opts.foliage.error_scale);
         opts.foliage.max_card_radius = arg("--max-card-radius", opts.foliage.max_card_radius);
         opts.foliage.impostor_error_scale = arg("--impostor-error", opts.foliage.impostor_error_scale);
+        opts.card.enabled = false; // this renderer knows the crown impostor only
         opts.foliage.impostor = !flag("--no-impostor");
         opts.foliage.impostor_grid = arg("--impostor-grid", opts.foliage.impostor_grid);
         opts.foliage.impostor_tile = arg("--impostor-tile", opts.foliage.impostor_tile);

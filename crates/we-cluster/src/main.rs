@@ -33,7 +33,7 @@ use std::process::ExitCode;
 use std::time::Instant;
 use we_cluster::material::{self, Material, SLOT_FLAG_DOUBLE_SIDED, SLOT_FLAG_TRIPLANAR};
 use we_cluster::tex::{self, TexKind, TexOptions};
-use we_cluster::{BuildOptions, WeclFile, build_wecl, cut_curve, file_stats, gltf_io, procgen, texgen};
+use we_cluster::{CardOptions, BuildOptions, WeclFile, build_wecl, cut_curve, file_stats, gltf_io, procgen, texgen};
 
 const USAGE: &str = "usage:
   we-cluster build <in.glb|in.gltf> -o <out.wecl> [--json] [--max-tris 128] [--max-verts 128] [--group 16] [FOLIAGE]
@@ -56,7 +56,8 @@ TERRAIN (build): [--heightfield]
 COLLISION (build): [--collider] [--collider-error 0.02]  writes <stem>.wecol for `SolidMesh` (floors, stairs, doorways; leaves marked with --foliage left out)
 TEXTURES (build/gen): [--max-texture 2048] [--no-textures] [--texgen preset,...] [--tex-size 512] [--uv-scale 1] [--triplanar] [--quality 1]
 FOLIAGE: [--foliage <name-glob>] [--no-foliage] [--no-impostor] [--foliage-error 0.2] [--impostor-grid 8] [--impostor-tile 128] [--max-card-radius 0.05]
-GRASS: [--grass <name-glob>] [--max-blade-aspect 1.5]  (blades thin to fewer, wider single-triangle blades; no impostor)";
+GRASS: [--grass <name-glob>] [--max-blade-aspect 1.5]  (blades thin to fewer, wider single-triangle blades; no card)
+CARD: far picture of the whole model, on by default (ground, flat and very simple models get none); [--no-impostor] [--impostor-grid 8] [--impostor-tile 64|128]";
 
 const DISTANCES: [f32; 9] = [1.5, 2.0, 4.0, 8.0, 16.0, 32.0, 64.0, 128.0, 256.0];
 
@@ -96,7 +97,7 @@ impl Args {
     }
 }
 
-fn build_options(a: &Args, out: &std::path::Path) -> Result<BuildOptions, String> {
+fn build_options(a: &Args, out: &std::path::Path, terrain: bool) -> Result<BuildOptions, String> {
     let d = BuildOptions::default();
     let mut foliage = d.foliage.clone();
     foliage.enabled = !a.has("--no-foliage");
@@ -104,19 +105,26 @@ fn build_options(a: &Args, out: &std::path::Path) -> Result<BuildOptions, String
     foliage.error_scale = a.num("--foliage-error", foliage.error_scale)?;
     foliage.impostor_tile = a.num("--impostor-tile", foliage.impostor_tile)?;
     foliage.impostor_grid = a.num("--impostor-grid", foliage.impostor_grid)?;
+    let mut card = CardOptions { enabled: foliage.impostor && !terrain, grid: foliage.impostor_grid, ..d.card };
+    if a.get("--impostor-tile").is_some() {
+        card.tile = Some(foliage.impostor_tile);
+    }
     foliage.max_card_radius = a.num("--max-card-radius", foliage.max_card_radius)?;
     if a.flags.iter().any(|(f, _)| f == "--grass") {
         // grass blades: widen sideways, single-triangle survivors, no impostor root (a flat billboard)
         foliage.blades = true;
         foliage.impostor = false;
+        card.enabled = false;
         foliage.max_blade_aspect = a.num("--max-blade-aspect", foliage.max_blade_aspect)?;
     }
     foliage.atlas_stem = format!("{}.impostor", out.file_stem().and_then(|s| s.to_str()).unwrap_or("mesh"));
+    card.atlas_stem = foliage.atlas_stem.clone();
     Ok(BuildOptions {
         max_triangles: a.num("--max-tris", d.max_triangles)?,
         max_vertices: a.num("--max-verts", d.max_vertices)?,
         partition_size: a.num("--group", d.partition_size)?,
         foliage,
+        card,
         ..d
     })
 }
@@ -166,7 +174,7 @@ fn tints(a: &Args) -> Result<Vec<(String, [f32; 3])>, String> {
 }
 
 fn build_and_write(mut mesh: we_cluster::SourceMesh, out: &PathBuf, a: &Args, terrain: bool) -> Result<Value, String> {
-    let opts = build_options(a, out)?;
+    let opts = build_options(a, out, terrain || a.has("--heightfield"))?;
     let t = Instant::now();
     // Textures first: their .wetex names go into the .wecl material section.
     let mut textures = Value::Null;
@@ -201,6 +209,7 @@ fn build_and_write(mut mesh: we_cluster::SourceMesh, out: &PathBuf, a: &Args, te
     Ok(json!({
         "textures": textures,
         "impostor_atlas": atlas,
+        "no_card": dag.no_card,
         "heightfield": heightfield,
         "collider": collider,
         "output": out.display().to_string(),
@@ -229,7 +238,11 @@ fn print_human(v: &Value) {
         s["source_triangles"], s["levels"], s["clusters"], s["groups"], s["bytes"], s["bytes_per_source_triangle"], s["dag_over_source"]
     );
     if s["foliage_source_triangles"].as_u64().unwrap_or(0) > 0 {
-        println!("foliage: {} source triangles as cards; impostor: {}", s["foliage_source_triangles"], s["impostor"]);
+        println!("foliage: {} source triangles as cards", s["foliage_source_triangles"]);
+    }
+    match v["no_card"].as_str() {
+        Some(why) if !why.is_empty() => println!("card: none ({why})"),
+        _ => println!("card: {}", s["impostor"]),
     }
     println!("level  clusters   triangles  fill   err_median(rel)  foliage: tris  err_median(rel)");
     for l in s["per_level"].as_array().into_iter().flatten() {

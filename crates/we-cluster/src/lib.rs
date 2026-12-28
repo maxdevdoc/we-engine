@@ -6,6 +6,7 @@
 
 #![allow(clippy::chunks_exact_to_as_chunks)]
 
+pub mod card;
 pub mod character;
 pub mod collider;
 pub mod cut;
@@ -26,6 +27,7 @@ pub mod heightgrid;
 #[path = "../../we-physics/src/wecol.rs"]
 pub mod wecol;
 
+pub use card::CardOptions;
 pub use cut::{View, select_cut};
 pub use dag::{BuildOptions, ClusterDag, build_dag, build_dag_foliage};
 pub use foliage::{FoliageHint, FoliageOptions};
@@ -36,12 +38,22 @@ use serde_json::{Value, json};
 
 /// Builds (with the foliage branch if the mesh has cards, see [`foliage`]) and encodes in one go.
 /// Returns `(bytes, dag)`; `dag.impostor` holds the atlas pixels to write next to the file
-/// ([`impostor::write_atlas`]). Derived vertices are appended to `mesh`.
+/// ([`impostor::write_atlas`]): the card of the whole model ([`card`]), or without one that of the crown. Derived vertices are appended to `mesh`.
 pub fn build_wecl(mesh: &mut SourceMesh, opts: &BuildOptions) -> Result<(Vec<u8>, ClusterDag), String> {
     mesh.remove_degenerate();
     mesh.ensure_normals();
-    let dag = build_dag_foliage(mesh, opts)?;
-    let bytes = format::encode(mesh, &dag)?;
+    let mut opts = opts.clone();
+    // the card of the whole model stands in for the crown too
+    opts.foliage.impostor &= !opts.card.enabled;
+    let mut dag = build_dag_foliage(mesh, &opts)?;
+    let mut bytes = format::encode(mesh, &dag)?;
+    match card::make(mesh, &dag, &WeclFile::parse(&bytes)?, &opts.card) {
+        Ok((bake, info)) => {
+            (dag.impostor, dag.card) = (Some(bake), Some(info));
+            bytes = format::encode(mesh, &dag)?;
+        }
+        Err(why) => dag.no_card = why,
+    }
     Ok((bytes, dag))
 }
 
@@ -135,7 +147,9 @@ pub fn file_stats(f: &WeclFile) -> Value {
         "foliage_source_triangles": f.header.foliage_triangles,
         "vertex_attributes": { "colors": f.header.flags & format::FLAG_HAS_COLOR != 0, "slots": f.header.flags & format::FLAG_HAS_SLOTS != 0, "cluster_slots": f.header.flags & format::FLAG_CLUSTER_SLOTS != 0 },
         "materials": f.materials.as_ref().map(material::table_json),
-        "impostor": f.impostor.as_ref().map(|i| json!({ "atlas": [i.albedo_name, i.normal_name], "size": i.layout.atlas_size(), "grid": i.layout.grid, "tile": i.layout.tile, "radius": i.layout.radius, "clusters": i.cluster_count })),
+        "impostor": f.impostor.as_ref().map(|i| json!({ "atlas": [i.albedo_name, i.normal_name], "size": i.layout.atlas_size(), "grid": i.layout.grid, "tile": i.layout.tile, "radius": i.layout.radius, "clusters": i.cluster_count,
+            "whole_model": i.card.is_some(), "error": i.card.as_ref().map(|c| c.error),
+            "outline_area_mean": i.card.as_ref().map(|c| { let n = c.outline.len() / card::OUTLINE_WORDS; round3(c.outline.chunks(card::OUTLINE_WORDS).map(card::outline_area).sum::<f32>() as f64 / n.max(1) as f64) }) })),
         "per_level": levels,
     })
 }

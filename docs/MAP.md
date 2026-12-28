@@ -38,10 +38,10 @@ the repository is ~500k tokens of Rust and ~150k tokens of docs.
 
 | crate | what it is | lines of Rust |
 |---|---|---|
-| `we` | # we — 3D games for the web (WebGPU PWA) written by agents | 8263 |
+| `we` | # we — 3D games for the web (WebGPU PWA) written by agents | 8267 |
 | `we-cli` | `we`: build, serve and run the engine on real targets; every result is JSON, every failure a `WE-xxxx` code | 6885 |
-| `we-cluster` | `we-cluster`: offline cluster LOD DAG builder ("Nanite-lite" for WebGPU without 64-bit atomics) | 8492 |
-| `we-clusters-bevy` | `we-clusters-bevy`: GPU cluster LOD ("Nanite-lite") runtime for Bevy 0.20 on WebGPU. | 6090 |
+| `we-cluster` | `we-cluster`: offline cluster LOD DAG builder ("Nanite-lite" for WebGPU without 64-bit atomics) | 9214 |
+| `we-clusters-bevy` | `we-clusters-bevy`: GPU cluster LOD ("Nanite-lite") runtime for Bevy 0.20 on WebGPU. | 6227 |
 | `we-compat` | Browser compatibility layer of `we`. | 1330 |
 | `we-doc-examples` | Goal C9 ("all examples are tests"): the ```rust blocks of llms.txt and docs/agent-guide.md and the `we new` | 68 |
 | `we-light` | `we-light`: night lighting that looks good and fits a phone (week 6). | 4831 |
@@ -60,7 +60,7 @@ Open a file from this list at the part you need (`grep -n 'fn name'`, then read 
 | file | lines | what |
 |---|---|---|
 | `src/character.rs` | 898 | Animated, skinned characters: [`Character`] loads a `.glb` made by `we-cluster character` (one skeleton, the |
-| `src/report.rs` | 891 | Probe and final report (what `we run` returns): stage beacons, first frame, scene-ready, frame p50/p95/max |
+| `src/report.rs` | 895 | Probe and final report (what `we run` returns): stage beacons, first frame, scene-ready, frame p50/p95/max |
 | `src/footing.rs` | 638 | How the player and the [`crate::Mover`]s stand and move (decision 0035): on the terrain, and on every solid body |
 | `src/snapshot.rs` | 487 | Named camera poses: deterministic snapshots (`?pose=x&snapshot=1`, used by `we snapshot`), pinned views |
 | `src/ui.rs` | 480 | The game's interface: text, bars, messages, menus, inventory, the game's own keys and touch buttons ([`Ui`], |
@@ -94,38 +94,39 @@ Open a file from this list at the part you need (`grep -n 'fn name'`, then read 
 | `src/stamp.rs` | 204 | Engine source stamp: which engine sources a wasm was compiled from. |
 | `src/util.rs` | 150 |  |
 
-### we-cluster (+6 smaller files)
+### we-cluster (+7 smaller files)
 
 | file | lines | what |
 |---|---|---|
 | `src/character.rs` | 1477 | `we-cluster character`: skinned glTF meshes + an animation library -> one phone-sized `.glb` for the facade's |
-| `src/format.rs` | 903 | `.wecl` — cluster LOD runtime format, versions 1, 2 and 3. Spec: `docs/formats/wecl.md`. |
+| `src/format.rs` | 926 | `.wecl` — cluster LOD runtime format, versions 1, 2 and 3. Spec: `docs/formats/wecl.md`. |
 | `src/foliage.rs` | 740 | Foliage-aware LOD: leaf cards (small disconnected components) cannot be simplified by edge |
-| `examples/render_cut.rs` | 496 | End-to-end GPU path, headless: `.wecl` sections uploaded as-is → compute LOD cut + frustum |
+| `src/card.rs` | 502 | Model card: the far picture of a whole model (decision 0039). Every built model gets one unless it cannot |
+| `examples/render_cut.rs` | 497 | End-to-end GPU path, headless: `.wecl` sections uploaded as-is → compute LOD cut + frustum |
+| `src/main.rs` | 484 | `we-cluster` CLI. |
 | `src/tex.rs` | 473 | Textures for cluster meshes: decode (PNG/JPEG), resize, encode once to **UASTC** (Basis Universal, |
-| `src/main.rs` | 471 | `we-cluster` CLI. |
 | `src/procgen.rs` | 413 | Deterministic procedural test meshes (terrain, rock, tree) of a requested triangle count, |
 | `src/gltf_io.rs` | 406 | glTF 2.0 input (all triangle primitives of the default scene, node transforms baked, merged |
+| `tests/foliage.rs` | 363 | Foliage branch of the cluster DAG: classification, area-preserving thinning, impostor root, |
+| `src/impostor.rs` | 360 | Canopy impostor: a hemi-octahedral billboard impostor ("Octahedral Impostors", Ryan Brucks 2018; |
 | `src/texgen.rs` | 358 | Procedural PBR texture sets (CC0 by construction: generated from noise here, no source images): |
-| `tests/foliage.rs` | 356 | Foliage branch of the cluster DAG: classification, area-preserving thinning, impostor root, |
-| `src/impostor.rs` | 356 | Canopy impostor: a hemi-octahedral billboard impostor ("Octahedral Impostors", Ryan Brucks 2018; |
 | `tests/cut.rs` | 355 | Spec tests of the cluster DAG, the `.wecl` format and the CPU reference cut. |
 | `tests/gpu.rs` | 335 | The WGSL cut shader (`shaders/cluster_select.wgsl`) must select exactly the clusters the CPU |
-| `src/dag.rs` | 299 | Cluster LOD DAG builder on top of meshoptimizer's `clusterlod` (MIT, vendored by the `meshopt` crate). |
+| `src/dag.rs` | 308 | Cluster LOD DAG builder on top of meshoptimizer's `clusterlod` (MIT, vendored by the `meshopt` crate). |
 | `src/mesh.rs` | 224 | Source mesh: indexed triangles with positions, normals and (optional) UVs, vertex colours and |
 | `src/material.rs` | 188 | Material slots of a `.wecl` v3 (glTF metallic-roughness, one record per slot) and their texture |
+| `src/lib.rs` | 181 | `we-cluster`: offline cluster LOD DAG builder ("Nanite-lite" for WebGPU without 64-bit atomics) |
 | `shaders/cluster_draw_foliage.wgsl` | 172 | Foliage-aware variant of `cluster_draw.wgsl` (.wecl v2): same vertex path, plus cluster flags |
-| `src/lib.rs` | 167 | `we-cluster`: offline cluster LOD DAG builder ("Nanite-lite" for WebGPU without 64-bit atomics) |
 
 ### we-clusters-bevy (+3 smaller files)
 
 | file | lines | what |
 |---|---|---|
-| `src/render.rs` | 3176 | Render-world side: GPU assets, per-view buffers, compute selection, indirect draws, shadows, stats. |
-| `src/shaders/draw.wgsl` | 762 | we-clusters-bevy: raster of the selected clusters (common.wgsl is prepended; the Rust side replaces |
-| `src/lib.rs` | 668 | `we-clusters-bevy`: GPU cluster LOD ("Nanite-lite") runtime for Bevy 0.20 on WebGPU. |
+| `src/render.rs` | 3270 | Render-world side: GPU assets, per-view buffers, compute selection, indirect draws, shadows, stats. |
+| `src/shaders/draw.wgsl` | 863 | we-clusters-bevy: raster of the selected clusters (common.wgsl is prepended; the Rust side replaces |
+| `src/lib.rs` | 674 | `we-clusters-bevy`: GPU cluster LOD ("Nanite-lite") runtime for Bevy 0.20 on WebGPU. |
+| `src/asset.rs` | 598 | `.wecl` as a Bevy asset: the file bytes are kept as-is (they are uploaded to storage buffers |
 | `src/stream.rs` | 569 | Streaming of cluster levels and texture mips by visibility (ADR 0025). |
-| `src/asset.rs` | 561 | `.wecl` as a Bevy asset: the file bytes are kept as-is (they are uploaded to storage buffers |
 | `src/wecl_layout.rs` | 355 | `.wecl` streaming layout (docs/formats/wecl.md, «Стриминг»): pure byte functions, no Bevy. |
 | `src/shaders/select.wgsl` | 328 | we-clusters-bevy: per-view cluster selection for one batch (= one .wecl asset, many instances). |
 | `src/shadow_cache.rs` | 217 | Cached shadow maps, main-world half: cache-friendly directional cascades. |
@@ -228,6 +229,7 @@ Open a file from this list at the part you need (`grep -n 'fn name'`, then read 
 | `spikes/physics` | Week 9 physics demo on the `we` facade: one `PhysMaterial` per mesh decides how it behaves. |
 | `spikes/reflect` | Week 9 demo: mirrors, chrome and glass in a cabin at night (`we-probes` + `we-light`). |
 | `spikes/street` | Week 19 demo (not a game) of decision 0038: a wet street at night under `Look::night()`. |
+| `spikes/valley` | Week 20 demo (not a game) of decision 0039: a valley of thousands of models. The far ones are cards. |
 | `spikes/weather` | Weather spike (week 15, decision 0032): a night camp with a camp fire, and rain / snow / fog over the forest |
 
 ## Decisions (docs/decisions)
@@ -272,3 +274,4 @@ The title is the conclusion. Read a record only when you change what it decided.
 - `0036` Interface, sound files and saves belong to the page (1k tokens)
 - `0037` Baked indirect light for rooms (1k tokens)
 - `0038` A film look in one line, wet ground (1k tokens)
+- `0039` Far models are pictures (model cards), by default (1k tokens)

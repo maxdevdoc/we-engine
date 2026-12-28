@@ -11,3 +11,5 @@
 /bench/walker/
 # procedural textures (spikes/street/tools/gen-assets.sh)
 /spikes/street/web/assets/
+# generated models (spikes/valley/tools/gen-assets.sh)
+/spikes/valley/web/assets/

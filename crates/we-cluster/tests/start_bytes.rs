@@ -12,6 +12,13 @@ use we_cluster::procgen::{Kind, generate};
 use we_cluster::tex::{TexOptions, parse_wetex};
 use we_cluster::{BuildOptions, build_wecl, height_grid};
 
+/// The impostor of the crown alone (no card of the whole model, `tests/card.rs`).
+fn crown_only() -> BuildOptions {
+    let mut o = BuildOptions::default();
+    o.card.enabled = false;
+    o
+}
+
 fn tmp(name: &str) -> std::path::PathBuf {
     let d = std::env::temp_dir().join(format!("we-startbytes-{name}-{}", std::process::id()));
     std::fs::create_dir_all(&d).unwrap();
@@ -19,7 +26,7 @@ fn tmp(name: &str) -> std::path::PathBuf {
 }
 
 fn small_tree() -> (Vec<u8>, we_cluster::ClusterDag) {
-    let mut opts = BuildOptions::default();
+    let mut opts = crown_only();
     opts.foliage.impostor_grid = 4;
     opts.foliage.impostor_tile = 16;
     let mut mesh = generate(Kind::Tree, 20_000, 5);
@@ -116,7 +123,7 @@ fn png_atlas_names_are_renamed_in_place() {
 #[test]
 fn terrain_height_grid_matches_the_finest_level() {
     let mut mesh = generate(Kind::Terrain, 30_000, 2);
-    let (bytes, _) = build_wecl(&mut mesh, &BuildOptions::default()).unwrap();
+    let (bytes, _) = build_wecl(&mut mesh, &crown_only()).unwrap();
     let f = WeclFile::parse(&bytes).unwrap();
     let g = height_grid(&f).unwrap();
     assert!(g.n >= 16 && g.n <= 512 && g.h.iter().all(|v| v.is_finite()));

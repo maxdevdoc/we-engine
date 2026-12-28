@@ -261,6 +261,9 @@ pub fn bake(m: &SourceMesh, tris: &[u32], layout: ImpostorLayout, stem: &str) ->
 /// keeping the stored layout and file names; `tile` may change the frame resolution.
 pub fn rebake(f: &WeclFile, tile: u32) -> Result<ImpostorBake, String> {
     let info = f.impostor.as_ref().ok_or("file has no impostor section")?;
+    if info.card.is_some() {
+        return Err("the card of a whole model needs the source model: run `we-cluster build` again with --impostor-tile".into());
+    }
     let mut m = SourceMesh::default();
     let mut tris = Vec::new();
     for c in f.clusters.iter().filter(|c| c.level == 0 && c.flags & FLAG_FOLIAGE != 0) {
@@ -340,9 +343,10 @@ pub const ATLAS_MANIFEST_EXTRA: &[&str] = &["sampler clamp"];
 /// mips of [`atlas_mips`]. The names must end in `.wetex`. Returns the encoder reports.
 pub fn write_atlas(dir: &Path, b: &ImpostorBake, opts: &crate::tex::TexOptions) -> Result<serde_json::Value, String> {
     let mut out = vec![];
-    for (name, px) in [(&b.albedo_name, &b.albedo), (&b.normal_name, &b.normal_depth)] {
+    let whole = (b.layout.kind == crate::card::KIND_MODEL_CARD).then(|| crate::card::mips(b));
+    for (k, (name, px)) in [(&b.albedo_name, &b.albedo), (&b.normal_name, &b.normal_depth)].into_iter().enumerate() {
         let stem = name.strip_suffix(".wetex").ok_or_else(|| format!("impostor atlas name `{name}` does not end in .wetex"))?;
-        let mips = atlas_mips(b.width(), b.height(), px, b.layout.tile);
+        let mips = whole.as_ref().map_or_else(|| atlas_mips(b.width(), b.height(), px, b.layout.tile), |w| w[k].clone());
         out.push(crate::tex::write_wetex_mips(dir, stem, crate::tex::TexKind::Data, &mips, ATLAS_MANIFEST_EXTRA, opts)?);
     }
     Ok(serde_json::Value::Array(out))

@@ -5,7 +5,8 @@
 //                 GPU vertex cache reuses each stored vertex inside a cluster;
 //   vs_legacy   — drawIndirect(vertex_count = 3 * max_cluster_triangles, instances = slots): one
 //                 instance per cluster, vertices past its triangle count collapse to a degenerate triangle;
-//   vs_impostor — drawIndirect(6, impostors): camera-facing billboard of a .wecl v2 impostor root;
+//   vs_impostor — drawIndirect(48 | 6, impostors): the card of a far model (decision 0039) or the billboard
+//                 of a .wecl v2 impostor root;
 //   fs_main                      — PBR into Bevy's view target (linear radiance; tonemapped here for LDR views);
 //   fs_shadow_masked             — alpha test only: depth pre-pass of alpha-masked batches in main views
 //                                  (their colour pass is fs_main with depth Equal, so no `discard` in a
@@ -65,16 +66,17 @@ struct VsOut {
 
 struct ImpOut {
     @builtin(position) clip: vec4<f32>,
-    @location(0) world_pos: vec3<f32>,
-    @location(1) mesh_pos: vec3<f32>,
-    @location(2) @interpolate(flat) viewer: vec4<f32>,  // mesh space: eye point (w = 1) or direction to viewer (w = 0)
-    @location(3) @interpolate(flat) frame: vec2<u32>,
-    @location(4) @interpolate(flat) color: vec4<f32>,
-    @location(5) @interpolate(flat) m0: vec3<f32>,      // world_from_mesh 3x3 (normals; uniform scale)
-    @location(6) @interpolate(flat) m1: vec3<f32>,
-    @location(7) @interpolate(flat) m2: vec3<f32>,
+    @location(0) local: vec2<f32>,                      // on the frame plane, in units of the sphere radius
+    @location(1) @interpolate(flat) viewer: vec4<f32>,  // mesh space: eye point (w = 1) or direction to viewer (w = 0)
+    @location(2) @interpolate(flat) frame: vec2<u32>,
+    @location(3) @interpolate(flat) color: vec4<f32>,
+    @location(4) @interpolate(flat) m0: vec3<f32>,      // world_from_mesh columns (normals: uniform scale)
+    @location(5) @interpolate(flat) m1: vec3<f32>,
+    @location(6) @interpolate(flat) m2: vec3<f32>,
+    @location(7) @interpolate(flat) m3: vec3<f32>,
     @location(8) @interpolate(flat) mat: vec2<u32>,
 }
+
 
 @group(0) @binding(0) var<storage, read> clusters: array<u32>;
 @group(0) @binding(1) var<storage, read> instances: array<Instance>;
@@ -667,13 +669,23 @@ fn fs_shadow_masked(in: VsOut) {
     }
 }
 
-// ---------------------------------------------------------------- impostor billboards
+// ---------------------------------------------------------------- impostor billboards, model cards
 
+fn frame_dir(frame: vec2<u32>) -> vec3<f32> {
+    return hemi_oct_decode(vec2<f32>(frame) / max(batch.imp_grid.x - 1.0, 1.0) * 2.0 - 1.0);
+}
+
+// Byte `i` of a frame's outline: top, bottom, left[9], right[9].
+fn outline_byte(first: u32, i: u32) -> f32 {
+    return f32((vertices[first + (i >> 2u)] >> ((i & 3u) * 8u)) & 0xffu) / 255.0;
+}
+
+// The picture lies on the plane of its own frame (not turned to the viewer: at most half a frame step off), so the
+// outline fits it exactly. Old impostors draw 6 vertices (a square), model cards 48 (8 strips of the outline).
 @vertex
 fn vs_impostor(@builtin(vertex_index) vi: u32, @builtin(instance_index) k: u32) -> ImpOut {
     var out: ImpOut;
-    let ii = impostors[k];
-    let inst = instances[ii];
+    let inst = instances[impostors[k]];
     let c = batch.imp_sphere.xyz;
     var d: vec3<f32>;
     if (view.bill.w > 0.5) {
@@ -684,79 +696,168 @@ fn vs_impostor(@builtin(vertex_index) vi: u32, @builtin(instance_index) k: u32) 
         d = normalize((inst.mesh_from_world * vec4<f32>(view.bill.xyz, 0.0)).xyz);
         out.viewer = vec4<f32>(d, 0.0);
     }
-    let right = frame_right(d);
-    let up = cross(d, right);
-    // Two triangles: (-1,-1) (1,-1) (1,1) / (-1,-1) (1,1) (-1,1).
-    let cx = select(-1.0, 1.0, vi == 1u || vi == 2u || vi == 4u);
-    let cy = select(-1.0, 1.0, vi == 2u || vi == 4u || vi == 5u);
-    let pos = c + (cx * right + cy * up) * (batch.imp_sphere.w * 1.02);
-    let world = inst.world_from_mesh * vec4<f32>(pos, 1.0);
-    out.clip = to_clip(world);
-    out.world_pos = world.xyz;
-    out.mesh_pos = pos;
     let g = batch.imp_grid.x - 1.0;
     out.frame = vec2<u32>(clamp(round((hemi_oct_encode(d) + 1.0) * 0.5 * g), vec2<f32>(0.0), vec2<f32>(g)));
+    let fd = frame_dir(out.frame);
+    let fr = frame_right(fd);
+    let fu = cross(fd, fr);
+    // Two triangles per strip, corners (left, k) (right, k) (right, k + 1) / (left, k) (right, k + 1) (left, k + 1).
+    let corner = vi % 6u;
+    let right = corner == 1u || corner == 2u || corner == 4u;
+    let low = corner == 2u || corner == 4u || corner == 5u;
+    var p = vec2<f32>(select(-1.0, 1.0, right), select(1.0, -1.0, low));
+    if (batch.card.y != 0u) {
+        let first = batch.card.x + (out.frame.y * u32(batch.imp_grid.x) + out.frame.x) * 5u;
+        let line = vi / 6u + select(0u, 1u, low);
+        let top = outline_byte(first, 0u);
+        let x = outline_byte(first, select(2u, 11u, right) + line);
+        let y = top + (outline_byte(first, 1u) - top) * f32(line) / 8.0;
+        // room for the parallax shift, which grows with the angle to the frame
+        let tilt = 0.5 * length(d - fd * dot(d, fd));
+        p = vec2<f32>(x * 2.0 - 1.0 + select(-tilt, tilt, right), 1.0 - 2.0 * y);
+        p.y += select(0.0, tilt, line == 0u) - select(0.0, tilt, line == 8u);
+    }
+    out.local = p;
+    let m = inst.world_from_mesh;
+    let corner_pos = c + (p.x * fr + p.y * fu) * batch.imp_sphere.w;
+    out.clip = to_clip(m * vec4<f32>(corner_pos, 1.0));
+    if (batch.card.y != 0u && view.flags.w == 0u) {
+        // Depth of an upright plane instead of the leaning picture, so the foot of the model does not sink into the
+        // ground. Not a depth per pixel (`frag_depth`): that would shade every hidden card behind the first one.
+        let n = normalize(vec3<f32>(d.x, max(d.y - 0.6, 0.0) * 2.5, d.z));
+        let eye = out.viewer.xyz;
+        let ray = corner_pos - eye;
+        let toward = dot(ray, n);
+        if (toward < -0.05 * length(ray)) {
+            let q = to_clip(m * vec4<f32>(eye + ray * (dot(c + n * batch.card_pbr.w - eye, n) / toward), 1.0));
+            out.clip.z = q.z / q.w * out.clip.w;
+        }
+    }
     out.mat = material_of(inst, batch.attr.y);
+    out.mat.y |= max(bitcast<u32>(inst.misc.z), 1u) << 16u;
     out.color = inst.color;
     if (view.flags.y != 0u) {
         out.color = vec4<f32>(1.0, 0.2, 0.9, 1.0);
     }
-    out.m0 = inst.world_from_mesh[0].xyz;
-    out.m1 = inst.world_from_mesh[1].xyz;
-    out.m2 = inst.world_from_mesh[2].xyz;
+    out.m0 = m[0].xyz;
+    out.m1 = m[1].xyz;
+    out.m2 = m[2].xyz;
+    out.m3 = m[3].xyz;
     return out;
 }
 
-// Atlas uv of the view ray through this billboard pixel, intersected with the chosen frame's plane;
-// z = 1 inside the frame. (Wyman & McGuire hashed alpha test happens in the callers.)
-fn impostor_uv(in: ImpOut) -> vec3<f32> {
-    let c = batch.imp_sphere.xyz;
-    let g = max(batch.imp_grid.x - 1.0, 1.0);
-    let fd = hemi_oct_decode(vec2<f32>(in.frame) / g * 2.0 - 1.0);
+// Atlas uv of a point of the frame; stays half a texel of this mip inside its tile.
+fn atlas_uv(frame: vec2<u32>, local: vec2<f32>, lod: f32) -> vec2<f32> {
+    let half_texel = min(0.5 * exp2(ceil(lod)) / batch.imp_grid.y, 0.5);
+    let q = clamp(vec2<f32>(local.x, -local.y) * 0.5 + 0.5, vec2<f32>(half_texel), vec2<f32>(1.0 - half_texel));
+    return (vec2<f32>(frame) + q) / batch.imp_grid.x;
+}
+
+// Factor × average texel (smallest mip) of a slot's base colour.
+fn slot_average(mat: vec2<u32>, slot: u32) -> vec3<f32> {
+    let count = mat.y >> 16u;
+    let base = mat.x - min(mat.y & 0xffu, count - 1u);
+    let texel = textureSampleLevel(base_tex, mat_sampler, vec2<f32>(0.5), layer_in(textureNumLayers(base_tex), slot), 16.0).rgb;
+    return texel * materials[base + min(slot, count - 1u)].base.rgb;
+}
+
+fn slot_occlusion(mat: vec2<u32>, slot: u32) -> f32 {
+    let count = mat.y >> 16u;
+    let base = mat.x - min(mat.y & 0xffu, count - 1u);
+    let r = textureSampleLevel(orm_tex, mat_sampler, vec2<f32>(0.5), layer_in(textureNumLayers(orm_tex), slot), 16.0).r;
+    return 1.0 + materials[base + min(slot, count - 1u)].misc.x * (r - 1.0);
+}
+
+// Solid models have a clean edge; leaves a hashed one (Wyman & McGuire): expected coverage = baked coverage at any
+// distance.
+fn card_hole(coverage: f32, pixel: vec2<f32>) -> bool {
+    return coverage <= select(pixel_hash(pixel), 0.5, batch.card_glow.w > 0.0);
+}
+
+struct CardPoint {
+    uv: vec2<f32>,
+    lod: f32,
+    inside: bool,
+    world: vec3<f32>,
+}
+
+// Where the view ray of this pixel meets the pictured surface. Model cards: the stored height moves the lookup along
+// the ray (one parallax step) and gives the pixel its real place, so a card casts and takes shadows like the mesh. Old impostors stay on their plane.
+fn card_point(in: ImpOut) -> CardPoint {
+    var out: CardPoint;
+    let texels = in.local * batch.imp_grid.y * 0.5;
+    let dx = dpdx(texels);
+    let dy = dpdy(texels);
+    out.lod = clamp(0.5 * log2(max(max(dot(dx, dx), dot(dy, dy)), 1e-12)), 0.0, log2(batch.imp_grid.y));
+    let fd = frame_dir(in.frame);
     let fr = frame_right(fd);
     let fu = cross(fd, fr);
-    var ray = -in.viewer.xyz;
-    if (in.viewer.w > 0.5) {
-        ray = normalize(in.mesh_pos - in.viewer.xyz);
-    }
-    let t = dot(c - in.mesh_pos, fd) / min(dot(ray, fd), -1e-6);
-    let hit = in.mesh_pos + ray * t - c;
-    let local = vec2<f32>(dot(hit, fr), dot(hit, fu)) / batch.imp_sphere.w;
-    let inside = select(0.0, 1.0, all(abs(local) <= vec2<f32>(1.0)));
-    let texel = (vec2<f32>(in.frame) + clamp(vec2<f32>(local.x, -local.y) * 0.5 + 0.5, vec2<f32>(0.0), vec2<f32>(1.0))) * batch.imp_grid.y;
-    return vec3<f32>(texel / batch.imp_grid.zw, inside);
+    let c = batch.imp_sphere.xyz;
+    let r = batch.imp_sphere.w;
+    let on_plane = c + (in.local.x * fr + in.local.y * fu) * r;
+    let ray = select(-in.viewer.xyz, on_plane - in.viewer.xyz, in.viewer.w > 0.5);
+    let slope = vec2<f32>(dot(ray, fr), dot(ray, fu)) / min(dot(ray, fd), -1e-6);
+    let stored = textureSampleLevel(atlas_normal, atlas_sampler, atlas_uv(in.frame, in.local, out.lod), out.lod).b * 2.0 - 1.0;
+    let h = select(0.0, stored, batch.card.y != 0u);
+    let p = in.local + slope * h;
+    out.uv = atlas_uv(in.frame, p, out.lod);
+    out.inside = all(abs(p) <= vec2<f32>(1.0));
+    let m = c + (p.x * fr + p.y * fu + h * fd) * r;
+    out.world = in.m0 * m.x + in.m1 * m.y + in.m2 * m.z + in.m3;
+    return out;
 }
 
 @fragment
 fn fs_impostor(in: ImpOut) -> @location(0) vec4<f32> {
-    let uv = impostor_uv(in);
-    // Sampled before any branch (implicit derivatives need uniform control flow).
-    let albedo = textureSample(atlas_albedo, atlas_sampler, uv.xy);
-    let baked = textureSample(atlas_normal, atlas_sampler, uv.xy);
-    // Average colour of the foliage slot's base texture (its smallest mip), so a distant canopy keeps
-    // the tone of the near ones.
-    let avg = textureSampleLevel(base_tex, mat_sampler, vec2<f32>(0.5), layer_in(textureNumLayers(base_tex), in.mat.y & 0xffu), 16.0);
-    if (uv.z < 0.5 || albedo.a <= pixel_hash(in.clip.xy)) {
+    let at = card_point(in);
+    let albedo = textureSampleLevel(atlas_albedo, atlas_sampler, at.uv, at.lod);
+    let baked = textureSampleLevel(atlas_normal, atlas_sampler, at.uv, at.lod);
+    if (!at.inside || card_hole(albedo.a, in.clip.xy)) {
         discard;
     }
     let m = materials[in.mat.x];
-    let nm = baked.xyz * 2.0 - 1.0;
-    S.P = in.world_pos;
+    let flags = (in.mat.y >> 8u) & 0xffu;
+    let whole = batch.card.y != 0u;
+    let own = whole && (flags & 2u) == 0u;
+    var rgb = albedo.rgb * albedo.rgb;
+    let glows = max(batch.card_glow.r, max(batch.card_glow.g, batch.card_glow.b)) > 0.0;
+    var occlusion = select(1.0, baked.a, own && !glows);
+    if (!own) {
+        // Painted by the game: average colours of its textures. The picture of a model without materials says which
+        // of the first three slots is where; otherwise (and for old impostors) one slot colours all of it.
+        let slot = in.mat.y & 0xffu;
+        if (whole && (flags & 4u) == 0u) {
+            occlusion = dot(rgb, vec3<f32>(slot_occlusion(in.mat, 0u), slot_occlusion(in.mat, 1u), slot_occlusion(in.mat, 2u))) / max(rgb.r + rgb.g + rgb.b, 1e-4);
+            rgb = rgb.r * slot_average(in.mat, 0u) + rgb.g * slot_average(in.mat, 1u) + rgb.b * slot_average(in.mat, 2u);
+        } else {
+            rgb = slot_average(in.mat, slot);
+            occlusion = select(1.0, slot_occlusion(in.mat, slot), whole);
+        }
+    }
+    let pbr = select(m.pbr.xyz, batch.card_pbr.xyz, own);
+    var nm = baked.xyz * 2.0 - 1.0;
+    if (whole) {
+        let fd = frame_dir(in.frame);
+        let fr = frame_right(fd);
+        nm = nm.x * fr + nm.y * cross(fd, fr) + sqrt(max(1.0 - dot(nm.xy, nm.xy), 0.0)) * fd;
+    }
+    S.P = at.world;
     S.N = normalize(in.m0 * nm.x + in.m1 * nm.y + in.m2 * nm.z);
     S.Ng = S.N;
-    finish_surface(m.base.rgb * avg.rgb * albedo.rgb * in.color.rgb, m.pbr.y, m.pbr.x, m.pbr.z);
-    S.occlusion = 1.0;
-    S.emissive = m.emissive.rgb;
+    finish_surface(rgb * in.color.rgb, pbr.y, pbr.x, pbr.z);
+    S.occlusion = occlusion;
+    S.emissive = select(m.emissive.rgb, batch.card_glow.rgb * baked.a, own);
     S.alpha = 1.0;
-    S.receives_shadows = ((in.mat.y >> 8u) & 1u) != 0u;
+    S.receives_shadows = (flags & 1u) != 0u;
     return vec4<f32>(post(shade(), in.clip.xy), 1.0);
 }
 
 @fragment
-fn fs_impostor_shadow(in: ImpOut) {
-    let uv = impostor_uv(in);
-    let albedo = textureSample(atlas_albedo, atlas_sampler, uv.xy);
-    if (uv.z < 0.5 || albedo.a <= pixel_hash(in.clip.xy)) {
+fn fs_impostor_shadow(in: ImpOut) -> @builtin(frag_depth) f32 {
+    let at = card_point(in);
+    if (!at.inside || card_hole(textureSampleLevel(atlas_albedo, atlas_sampler, at.uv, at.lod).a, in.clip.xy)) {
         discard;
     }
+    let clip = to_clip(vec4<f32>(at.world, 1.0));
+    return clamp(clip.z / clip.w, 0.0, 1.0);
 }
