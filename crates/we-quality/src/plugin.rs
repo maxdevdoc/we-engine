@@ -162,6 +162,7 @@ impl Plugin for QualityPlugin {
             .insert_resource(FrameTimings(Timings::new(window)))
             .init_resource::<NewDecisions>()
             .init_resource::<FreshGpu>()
+            .init_resource::<FrameDivisor>()
             .insert_resource(FeedLast(self.feed_last))
             .configure_sets(Update, (QualitySystems::Measure, QualitySystems::Govern, QualitySystems::Apply).chain())
             .add_systems(Update, measure.in_set(QualitySystems::Measure))
@@ -227,6 +228,17 @@ fn measure(time: Res<Time<Real>>, mut t: ResMut<FrameTimings>, shared: Option<Re
     }
 }
 
+/// Refreshes per drawn frame when the page draws less often than the profile's target on purpose (an even half rate).
+/// The governor divides frame intervals by it: a rate chosen by the game is not a late frame.
+#[derive(Resource, Clone, Copy, Debug)]
+pub struct FrameDivisor(pub f32);
+
+impl Default for FrameDivisor {
+    fn default() -> Self {
+        FrameDivisor(1.0)
+    }
+}
+
 /// Seconds after the first frame during which the governor only watches: the first frames carry pipeline
 /// compilation and asset upload hitches that say nothing about steady-state cost.
 pub const WARMUP_S: f32 = 2.0;
@@ -243,7 +255,7 @@ fn govern(
     fresh: Res<FreshGpu>,
     shared: Option<Res<GpuTimingShared>>,
     mut carry: Local<f32>,
-    feed_last: Res<FeedLast>,
+    (feed_last, divisor): (Res<FeedLast>, Res<FrameDivisor>),
     mut wall: Local<Option<bevy::platform::time::Instant>>,
 ) {
     new.0.clear();
@@ -270,12 +282,12 @@ fn govern(
     if t.gpu_status == GpuStatus::Pending && t.frames < 60 {
         return;
     }
-    let frame_ms = dt * 1000.0;
+    let frame_ms = dt * 1000.0 / divisor.0;
     if wall_ms.is_some_and(|ms| crate::governor::throttled(ms, t.gpu_last())) {
         return;
     }
     if let Some(ms) = wall_ms {
-        gov.observe_frame(ms);
+        gov.observe_frame(ms / divisor.0);
     }
     let mut samples = vec![];
     if feed_last.0 {

@@ -38,7 +38,7 @@ the repository is ~500k tokens of Rust and ~150k tokens of docs.
 
 | crate | what it is | lines of Rust |
 |---|---|---|
-| `we` | # we — 3D games for the web (WebGPU PWA) written by agents | 8267 |
+| `we` | # we — 3D games for the web (WebGPU PWA) written by agents | 8539 |
 | `we-cli` | `we`: build, serve and run the engine on real targets; every result is JSON, every failure a `WE-xxxx` code | 6885 |
 | `we-cluster` | `we-cluster`: offline cluster LOD DAG builder ("Nanite-lite" for WebGPU without 64-bit atomics) | 9214 |
 | `we-clusters-bevy` | `we-clusters-bevy`: GPU cluster LOD ("Nanite-lite") runtime for Bevy 0.20 on WebGPU. | 6227 |
@@ -48,7 +48,7 @@ the repository is ~500k tokens of Rust and ~150k tokens of docs.
 | `we-mcp` | we-mcp: MCP server over stdio (newline-delimited JSON-RPC 2.0). Hand-written: initialize, ping, | 358 |
 | `we-physics` | # we-physics — materials and physics for agent-written games | 3096 |
 | `we-probes` | `we-probes`: a memoized lighting cache for WebGPU (no hardware ray tracing) and the reflective surfaces that | 2307 |
-| `we-quality` | `we-quality` — engine layer L3: device profiles, budgets, GPU timing, the quality governor and the | 5780 |
+| `we-quality` | `we-quality` — engine layer L3: device profiles, budgets, GPU timing, the quality governor and the | 5792 |
 | `we-snapshot` | `we-snapshot`: frame snapshots and perceptual comparison for the `we` engine. | 746 |
 
 ## Files of 150 lines and more
@@ -60,18 +60,19 @@ Open a file from this list at the part you need (`grep -n 'fn name'`, then read 
 | file | lines | what |
 |---|---|---|
 | `src/character.rs` | 898 | Animated, skinned characters: [`Character`] loads a `.glb` made by `we-cluster character` (one skeleton, the |
-| `src/report.rs` | 895 | Probe and final report (what `we run` returns): stage beacons, first frame, scene-ready, frame p50/p95/max |
+| `src/report.rs` | 897 | Probe and final report (what `we run` returns): stage beacons, first frame, scene-ready, frame p50/p95/max |
 | `src/footing.rs` | 638 | How the player and the [`crate::Mover`]s stand and move (decision 0035): on the terrain, and on every solid body |
 | `src/snapshot.rs` | 487 | Named camera poses: deterministic snapshots (`?pose=x&snapshot=1`, used by `we snapshot`), pinned views |
+| `src/web.rs` | 484 | Page bridge. On wasm the probe lives in a wasm-bindgen `inline_js` module: it is imported (and its top level |
 | `src/ui.rs` | 480 | The game's interface: text, bars, messages, menus, inventory, the game's own keys and touch buttons ([`Ui`], |
-| `src/web.rs` | 469 | Page bridge. On wasm the probe lives in a wasm-bindgen `inline_js` module: it is imported (and its top level |
-| `src/lib.rs` | 436 | # we — 3D games for the web (WebGPU PWA) written by agents |
+| `src/lib.rs` | 439 | # we — 3D games for the web (WebGPU PWA) written by agents |
 | `src/world.rs` | 428 | Scene helpers: terrain heightfield, scattering, colliders, night atmosphere (fog + ambient), moonlight. |
 | `src/third_person.rs` | 408 | Third-person player: [`ThirdPerson`] next to a [`Walker`] turns the first-person walker into a body you see |
 | `src/walker.rs` | 397 | First-person walker: desktop WASD + mouse look (pointer lock on click), Shift run, F flashlight; |
 | `src/sound.rs` | 287 | Sound (feature `audio`): procedural sounds on Bevy audio (rodio → cpal → WebAudio on the web), so a game |
 | `src/soundfile.rs` | 286 | The game's own sound files: effects, voices, music ([`SoundFile`], [`Mixer`]; decision 0036). The browser decodes |
 | `src/sense.rs` | 278 | What a game asks about the space around the player: who is inside a [`Zone`], what a ray hits ([`Rays`]). |
+| `src/pace.rs` | 252 | Frame pace (decision 0040): when a 60 Hz screen keeps missing frames (a phone that got hot slows its CPU and GPU |
 | `src/config.rs` | 247 | Run configuration: page URL query (web) or `--k v` args / `WE_QUERY` (native), device profile choice. |
 | `src/look.rs` | 165 | The film look of the whole game in one resource (decision 0038). |
 | `src/weather.rs` | 158 | Weather and fire: the [`Weather`] resource (`Clear / Fog / Rain / Snow`, intensity, wind) and the [`Fire`] |
@@ -195,7 +196,7 @@ Open a file from this list at the part you need (`grep -n 'fn name'`, then read 
 | `src/profile_report.rs` | 859 | Profile report ("quality compiler report"): what the engine substitutes on a device profile compared with |
 | `src/governor.rs` | 753 | Quality governor: keeps p95 GPU frame time under the profile budget by walking the profile's degrade ladder. |
 | `src/profile.rs` | 718 | Device profiles: budgets, knob ranges and the degrade ladder, as RON data files in `profiles/`. |
-| `src/plugin.rs` | 593 | Bevy runtime of the quality layer: GPU timing → rolling stats → governor → knobs applied to the scene. |
+| `src/plugin.rs` | 605 | Bevy runtime of the quality layer: GPU timing → rolling stats → governor → knobs applied to the scene. |
 | `tests/governor_sim.rs` | 541 | Governor against a simulated GPU: ms = (base + k·pixels·msaa + m·triangles + shadows + fog·pixels) · load |
 | `src/upscale.rs` | 513 | Temporal upscaling (`upscale: taa` knob): the [`ScaledCamera`](crate::plugin::ScaledCamera) renders at the |
 | `src/budget.rs` | 463 | Budget check: run report + dist sizes vs a device profile -> pass/fail per budget with `WE-05xx` codes. |
@@ -275,3 +276,4 @@ The title is the conclusion. Read a record only when you change what it decided.
 - `0037` Baked indirect light for rooms (1k tokens)
 - `0038` A film look in one line, wet ground (1k tokens)
 - `0039` Far models are pictures (model cards), by default (1k tokens)
+- `0040` A hot phone draws at an even 30 fps instead of an uneven 60 (1k tokens)

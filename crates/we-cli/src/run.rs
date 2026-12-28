@@ -1047,7 +1047,7 @@ pub fn summarize(run: &str, lines: &[Value]) -> Value {
             }
         }
         // Page-specific numbers (e.g. cluster-forest: source/drawn triangles) pass through as-is.
-        for k in ["scene", "wgsl_compat", "cpu_ms", "cpu_phases_ms", "cpu_render_split_ms", "physics", "gpu_passes_ms", "gpu_passes_p95_ms", "engine_rev"] {
+        for k in ["scene", "wgsl_compat", "cpu_ms", "cpu_phases_ms", "cpu_render_split_ms", "physics", "gpu_passes_ms", "gpu_passes_p95_ms", "frame_pace", "engine_rev"] {
             if r[k].is_object() || r[k].is_string() {
                 out[k] = r[k].clone();
             }

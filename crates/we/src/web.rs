@@ -90,7 +90,20 @@ const FP = []; let fpCur = null;
 // n+1 runs while the GPU still renders frame n (presented one rendering update later: +1 frame of latency).
 const rafMode = Q.get('raf') || '';
 const mc = new MessageChannel(); const mq = []; let batch = 0; mc.port1.onmessage = () => { batch++; const q = mq.splice(0); for (const f of q) f(); };
-window.requestAnimationFrame = cb => raf0(ts => { if (rafMode === 'task') { mq.push(() => frameCb(cb, ts)); mc.port2.postMessage(0); } else frameCb(cb, ts); });
+// Frame pace (decision 0040): with paceMs > 0 a rendering update comes to nothing until that many ms have passed since
+// the last drawn one. Decided once per rAF timestamp, so all callbacks of a frame stay together; a callback put off
+// keeps the id its owner may cancel.
+let paceMs = 0, paceTs = -1, paceLast = -1e9, paceGo = true, rafId = 1e6; const rafs = new Map();
+const cancel0 = cancelAnimationFrame.bind(window);
+window.cancelAnimationFrame = id => { if (rafs.has(id)) { cancel0(rafs.get(id)); rafs.delete(id); } else cancel0(id); };
+window.requestAnimationFrame = cb => { const id = ++rafId;
+  const go = ts => {
+    if (ts !== paceTs) { paceTs = ts; paceGo = ts - paceLast >= paceMs; if (paceGo) paceLast = ts; }
+    if (!paceGo) { rafs.set(id, raf0(go)); return; }
+    rafs.delete(id);
+    if (rafMode === 'task') { mq.push(() => frameCb(cb, ts)); mc.port2.postMessage(0); } else frameCb(cb, ts); };
+  rafs.set(id, raf0(go)); return id; };
+export function set_pace(ms) { paceMs = ms; }
 let frameKey = -1;
 function frameCb(cb, ts) {
   // one frame = the callbacks of one rendering update (task mode: of one posted batch; the rAF timestamp can repeat)
@@ -341,6 +354,7 @@ export function post_snapshot(pose, run, meta, bytes) {
         pub fn set_action_ui(on: bool);
         pub fn now() -> f64;
         pub fn cpu_last() -> f64;
+        pub fn set_pace(ms: f64);
         pub fn frame_counters() -> Vec<f64>;
         pub fn net_bytes() -> Vec<f64>;
         pub fn query() -> String;
@@ -381,6 +395,7 @@ mod imp {
     pub fn cpu_last() -> f64 {
         0.0
     }
+    pub fn set_pace(_: f64) {}
     /// No WebGPU wrappers natively: zeros (draw calls etc. are counted on the web only).
     pub fn frame_counters() -> Vec<f64> {
         vec![0.0; 6]

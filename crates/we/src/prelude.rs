@@ -20,7 +20,7 @@ pub use crate::{RayHit, Rays, Zone, ZoneEvent};
 // --- we: mirrors, chrome, glass, cached lighting (we-probes) -----------------------------------------------
 pub use crate::{Chrome, Glass, Mirror, ProbeLit, ProbeVolume};
 // --- we: film look, wet ground (decision 0038) --------------------------------------------------------------
-pub use crate::{Film, Look, Wet};
+pub use crate::{Film, FramePace, Look, Wet};
 // --- we: interface, sound files, saves (decision 0036) ------------------------------------------------------
 pub use crate::{Anchor, Mixer, Panel, Saves, SoundFile, Ui};
 pub use serde::{Deserialize, Serialize};

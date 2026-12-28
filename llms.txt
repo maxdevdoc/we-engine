@@ -320,6 +320,14 @@ goes down as before. Volumetric fog (`fog`: high = 1/2 res × 24 steps, medium =
 fog only) carries the flashlight beam and light shafts: the built-in ladders give up high early (expensive) and
 medium/low last. Start fog per profile: mac-m1/desktop/iphone-15/16e high, iphone-11 and android-mid medium.
 
+### Frame rate on a hot phone
+`FramePace::Auto` (default; ADR 0040): on phone profiles with a 60 Hz screen, when 12 % of frames or more come late for
+10 s (the phone got hot; Safari does not tell a page the temperature), the game draws every second refresh, an even
+30 fps. After 90 s it tries 60 again; a failed try doubles the wait (at most 12 min). So `Time::delta` may double at any
+moment: move things by time, never by a fixed amount per frame. `app.insert_resource(FramePace::Full)` turns it off,
+`FramePace::Half` is always 30, on faster screens too (a calm game that should save battery). Report: `frame_pace {mode, half, log[]}`.
+`?gov=0`, `?knobs=`, poses and snapshots draw at the full rate unless `?pace=` says otherwise.
+
 ### Tuning the governor for your game
 ```rust
 use we::prelude::*;
@@ -476,7 +484,7 @@ fn enemies(
 
 ## Page flags (`we run --query 'k=v&..'`; native `cargo run -- --k v`)
 `pose=<name>` pin camera (controls off, fixed 60 Hz virtual time) · `snapshot=1` capture PNG at `w=640&h=360` ·
-`profile=<id>` · `gov=0` · `cards=0` far models as meshes · `level=N` start rung · `knobs=res:0.75,lod:2,shadow:1024,casc:2,fog:medium,msaa:4,refl:medium,pshadow:2,psize:1024,sfilter:gauss|hw,fx:high`
+`profile=<id>` · `gov=0` · `pace=auto|full|half` frame rate (below) · `cards=0` far models as meshes · `level=N` start rung · `knobs=res:0.75,lod:2,shadow:1024,casc:2,fog:medium,msaa:4,refl:medium,pshadow:2,psize:1024,sfilter:gauss|hw,fx:high`
 (pin quality knobs, any subset; snapshots honour them) · `phys=hz:60,sub:6,it:3,def:4,freeze:40` · `texfmt=astc|bc7|etc2|rgba` ·
 `emu=828x1792` (canvas of a phone's physical pixels) · `scale=0.5` pin the internal resolution · `upscale=off|taa`
 (temporal upscaling; also `knobs=…,up:taa`) · `shadowcache=0` draw every shadow caster every frame (A/B) · `hiz=0|1|auto` occlusion culling of clusters (default auto) · `passes=1` · `frames=600` frames sampled after the scene is ready ·
