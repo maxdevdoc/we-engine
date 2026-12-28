@@ -76,7 +76,7 @@ pub use third_person::ThirdPerson;
 pub use ui::{Anchor, Panel, Ui};
 pub use walker::{Flashlight, WalkInput, Walker, WalkerCamera};
 pub use water::Water;
-pub use ocean::{Ocean, OceanWaves, Sky};
+pub use ocean::{Floats, Ocean, OceanWaves, Sky};
 pub use weather::{Fire, Weather, WeatherKind};
 pub use world::{Atmosphere, Collider, Heightfield, Rng, Terrain, WalkArea, moonlight};
 pub use we_physics::{Body, Gravity, Impact, Kick, PhysMaterial, PhysError, Pin, Shape, SolidMesh, Velocity, Wind};

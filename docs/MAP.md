@@ -44,7 +44,7 @@ the repository is ~500k tokens of Rust and ~150k tokens of docs.
 | `we-clusters-bevy` | `we-clusters-bevy`: GPU cluster LOD ("Nanite-lite") runtime for Bevy 0.20 on WebGPU. | 6227 |
 | `we-compat` | Browser compatibility layer of `we`. | 1330 |
 | `we-doc-examples` | Goal C9 ("all examples are tests"): the ```rust blocks of llms.txt and docs/agent-guide.md and the `we new` | 68 |
-| `we-light` | `we-light`: night lighting that looks good and fits a phone (week 6). | 4831 |
+| `we-light` | `we-light`: night lighting that looks good and fits a phone (week 6). | 5292 |
 | `we-mcp` | we-mcp: MCP server over stdio (newline-delimited JSON-RPC 2.0). Hand-written: initialize, ping, | 358 |
 | `we-physics` | # we-physics — materials and physics for agent-written games | 3096 |
 | `we-probes` | `we-probes`: a memoized lighting cache for WebGPU (no hardware ray tracing) and the reflective surfaces that | 2307 |
@@ -149,16 +149,17 @@ Open a file from this list at the part you need (`grep -n 'fn name'`, then read 
 
 | file | lines | what |
 |---|---|---|
+| `src/ocean.rs` | 1263 | Open sea and a dramatic sky (decision 0019). |
 | `src/weather.rs` | 1045 | Weather and fire (decision 0032): rain, snow, splashes on ground and water, campfires (flames, embers, |
-| `src/ocean.rs` | 1044 | Open sea and a dramatic sky (decision 0019). |
+| `src/ocean.wesl` | 664 | we-light ocean + sky (one file, entry points picked by the materials' `specialize`). |
 | `src/bake.rs` | 602 | Offline light baker (native, CPU, deterministic) + the runtime loader for its output. |
 | `src/fog.rs` | 524 | Cheap volumetric fog with visible flashlight / moon shafts. |
-| `src/lib.rs` | 490 | `we-light`: night lighting that looks good and fits a phone (week 6). |
+| `src/lib.rs` | 491 | `we-light`: night lighting that looks good and fits a phone (week 6). |
 | `src/weather.wgsl` | 471 | Weather and fire particles (decision 0032): rain streaks, snowflakes, splashes/ripples, flames, embers and |
-| `src/ocean.wesl` | 469 | we-light ocean + sky (one file, entry points picked by the materials' `specialize`). |
 | `src/mirror.rs` | 298 | Planar mirrors of any orientation, budget-limited (generalises the water reflection camera). |
 | `src/water.rs` | 279 | Lake surface for mobile. |
 | `src/film.rs` | 262 | The film pass: tone curve, colour grade, vignette, grain and bars in one full-screen pass (decision 0038). |
+| `src/chop.rs` | 241 | The small waves of the sea as one looping texture (decision 0042). |
 | `src/fog_march.wesl` | 225 | we-light: low-resolution volumetric fog ray-march (see fog.rs). |
 | `src/webfix.rs` | 178 | GPU memory leaks of Bevy 0.20 + wgpu 30 on the WebGPU backend, and their fixes (WE-0008). |
 
@@ -278,3 +279,5 @@ The title is the conclusion. Read a record only when you change what it decided.
 - `0039` Far models are pictures (model cards), by default (1k tokens)
 - `0040` A hot phone draws at an even 30 fps instead of an uneven 60 (1k tokens)
 - `0041` A player's phone times the GPU rarely once quality has settled (1k tokens)
+- `0042` A livelier sea: baked small waves, foam that stays, lamps, boats (1k tokens)
+- `0043` The stall a minute in: Safari recompiles the game; nothing shipped against it (1k tokens)

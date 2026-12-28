@@ -25,6 +25,7 @@ pub mod bake;
 pub mod film;
 pub mod fog;
 pub mod mirror;
+pub mod chop;
 pub mod ocean;
 pub mod water;
 pub mod weather;

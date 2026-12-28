@@ -18,7 +18,7 @@ use we_light::ocean::{OceanQuality, OceanStats};
 use we_quality::FogQuality;
 use we_quality::plugin::QualityKnobs;
 
-pub use we_light::ocean::{Ocean, OceanWaves, Sky};
+pub use we_light::ocean::{Floats, Ocean, OceanWaves, Sky};
 
 pub(crate) struct OceanFacadePlugin;
 
@@ -39,7 +39,7 @@ fn ocean_quality(cfg: Res<RunConfig>, knobs: Option<Res<QualityKnobs>>, mut q: R
         FogQuality::Medium => OceanQuality::medium(),
         _ => OceanQuality::low(),
     };
-    for k in ["ocean", "oceangrid", "oceanwaves", "oceandetail", "foam", "rays"] {
+    for k in ["ocean", "oceangrid", "oceanwaves", "oceandetail", "oceantrail", "oceanlamps", "droplets", "foam", "rays", "spray"] {
         if let Some(v) = cfg.get(k) {
             want.set(k, &v);
         }
@@ -57,7 +57,7 @@ fn ocean_report(stats: Res<OceanStats>, mut report: ResMut<SceneReport>, oceans:
         "ocean",
         serde_json::json!({
             "quality": stats.quality, "vertices": stats.vertices, "triangles": stats.triangles,
-            "waves": stats.waves, "detail": stats.detail, "amplitude_m": (stats.amplitude * 100.0).round() / 100.0,
+            "waves": stats.waves, "detail": stats.detail, "lamps": stats.lamps, "amplitude_m": (stats.amplitude * 100.0).round() / 100.0,
         }),
     );
 }

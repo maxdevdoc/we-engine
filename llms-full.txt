@@ -215,16 +215,19 @@ fn populate(mut commands: Commands, ground: Res<Heightfield>, assets: Res<AssetS
   costs ~+0.4 ms GPU on an M1 instead of +4–8; `?water=0|1|2` flat/sky/planar, `?waterdiv=` resolution,
   A/B: `?watershadow=own` (own cascades, old cost), `?waterrate=2` (every 2nd frame), `?waterlod=X` (LOD ×X)).
 - Open sea + sky (docs/decisions/0019-ocean.md): `commands.spawn((Ocean::new(OceanWaves::Storm), Transform::default()))`
-  (`Transform.y` = sea level; the surface follows the camera to a 12 km horizon; `OceanWaves::Calm|Swell|Storm`;
-  fields `wind, height, choppiness, deep_color, scatter_color` (light through crests), `scatter, foam, spray, speed, seed`)
+  (`Transform.y` = sea level; the surface follows the camera to a 12 km horizon; `OceanWaves::Harbour|Calm|Swell|Storm`;
+  strength: `height` (1 = as the state says), `chop` (small wind waves), `foam`, `foam_trail`, `spray`; other fields `wind, choppiness, deep_color, scatter_color` (light through crests), `scatter, speed, seed`)
   + `commands.spawn(Sky::storm_dawn())` (`Sky::moonlit()`, `Sky::golden()`; fields: gradient, glow, disc, clouds,
   cloud light, rays, stars, `haze` 1/m). Lit by the first `DirectionalLight` (sun or moon: direction, colour,
-  illuminance); no shadows/reflection camera needed. Gerstner waves on the GPU, foam from the Jacobian, glitter path,
-  emerald crests, spray billboards. `ocean.height_at(x, z, time.elapsed_secs())` = the same surface on the CPU (float
-  ships, keep a camera above crests; `height_with(&ocean.waves(16), ..)` without allocation). Quality: governor knob
+  illuminance); no shadows/reflection camera needed; the strongest point and spot lights near the camera glitter on the
+  water too (docs/decisions/0042-living-sea.md). It does not mirror scene objects (for that: `Water`).
+  Boats: `Floats::new(length, beam)` on an entity with its bow at -z, then move it in x/z and turn it around y: height, pitch,
+  roll, hull foam and wake come by themselves (`draft`, `wake: false`; `Transform.y`, pitch and roll belong to the engine). `ocean.height_at(x, z, time.elapsed_secs())` = the big waves on the CPU (keep
+  a camera above crests; `height_with(&ocean.waves(16), ..)` without allocation). Quality: governor knob
   `reflections` (High/Medium/Low → ocean high/medium/low); pin `?ocean=high|medium|low`, fine `oceangrid= oceanwaves=
-  oceandetail= foam=0|1 rays= spray=`; report `scene.ocean {quality, vertices, triangles, waves, detail, amplitude_m}`.
-  Looks best on an `Hdr` camera with `Bloom` (`WalkerCamera`, see spikes/ocean). Demo: `spikes/ocean` (`?preset=storm|moon|golden`).
+  oceandetail= oceantrail= oceanlamps= droplets= foam=0|1 rays= spray=`; report `scene.ocean {quality, vertices, triangles, waves,
+  detail, lamps, amplitude_m}`.
+  Looks best on an `Hdr` camera with `Bloom` (`WalkerCamera`, see spikes/ocean). Demo: `spikes/ocean` (`?preset=storm|moon|golden|night|harbour`).
 - Film look (do this in every game; docs/decisions/0038-film-look.md): `app.insert_resource(Look::cinema())` before `run()` =
   glow of bright things, film tone curve, colour grade, vignette, grain. Also `Look::blockbuster()` (hard contrast, teal and orange,
   streaks from lamps), `Look::night()`, `Look::golden()` (sunset), `.bars(2.39)`; change fields: `Look { glow: 0.3, ..Look::night() }`,
@@ -930,7 +933,7 @@ Every ```rust block in llms.txt and this guide is a complete file and is compile
 editing llms.txt, this guide, docs/errors.md, docs/formats/*.md or the prelude, run `we docs` and commit
 `llms-full.txt` (CI: `we docs --check`, WE-0112 when stale).
 
-# Part 3. API: `use we::prelude::*;` (142 names; generated from the sources)
+# Part 3. API: `use we::prelude::*;` (143 names; generated from the sources)
 
 Engine items with their doc comments, derives, public fields, inherent methods and trait impls.
 Private fields are omitted (build such structs with their constructors or `..default()`).
@@ -1548,6 +1551,23 @@ pub struct TourState {
 
 ```rust
 // crates/we-light/src/ocean.rs
+/// A boat on the [`Ocean`]: put it on an entity you move in x/z and turn around y. It rides the waves by itself
+/// (height, pitch and roll, with the lag of a heavy body), foams around the hull and leaves a wake when it moves.
+#[derive(Component, Clone, Debug, Reflect)]
+pub struct Floats {
+    /// Hull length along local z (bow at −z) and width along x, m.
+    pub length: f32,
+    pub beam: f32,
+    /// How deep the entity's origin sits under the surface, m (negative = above).
+    pub draft: f32,
+    /// Foam at the hull and behind it.
+    pub wake: bool,
+}
+impl Floats {
+    pub fn new(length: f32, beam: f32) -> Floats;
+}
+
+// crates/we-light/src/ocean.rs
 /// The open sea. Spawn one with a `Transform` whose `y` is the sea level (x/z are ignored: the surface
 /// follows the camera out to the horizon): `commands.spawn((Ocean::new(OceanWaves::Storm), Transform::from_xyz(0.0, 0.0, 0.0)))`.
 /// Lit by the first `DirectionalLight` (sun or moon); reflects the [`Sky`].
@@ -1566,8 +1586,12 @@ pub struct Ocean {
     pub scatter_color: Color,
     /// Strength of the light through crests.
     pub scatter: f32,
+    /// Small wind waves on top of the big ones, multiplier (0 = none: glassy).
+    pub chop: f32,
     /// Foam amount multiplier (0 = none).
     pub foam: f32,
+    /// Foam that stays on the water behind a crest, 0..1.
+    pub foam_trail: f32,
     /// Spray blown off the high crests (0 = none; storm default 1).
     pub spray: f32,
     /// Wave animation speed multiplier.
@@ -1579,10 +1603,8 @@ impl Ocean {
     pub fn new(waves: OceanWaves) -> Ocean;
     /// The geometric (vertex) waves for this sea state, `n` of them (longest first).
     pub fn waves(&self, n: usize) -> Vec<Wave>;
-    /// Small waves evaluated per pixel (normals only).
-    pub fn detail_waves(&self, n: usize) -> Vec<Wave>;
     /// Sea surface height above the level at world (x, z) at time `t` (seconds of `Time`), from the same
-    /// waves the vertex shader uses (all [`MAX_WAVES`]; lower quality drops only the shortest): float a boat,
+    /// waves the vertex shader uses (all [`MAX_WAVES`]; lower quality drops only the shortest; without the small chop): float a boat,
     /// keep a camera above the crests.
     pub fn height_at(&self, x: f32, z: f32, t: f32) -> f32;
     /// [`Ocean::height_at`] with precomputed [`Ocean::waves`] (no allocation per call).
@@ -1594,6 +1616,8 @@ impl Ocean {
 /// Sea state presets.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default, Reflect)]
 pub enum OceanWaves {
+    /// Small lively water between piers and in bays: knee-high waves, a few whitecaps in a gust.
+    Harbour,
     /// Long low swell, glassy: moonlit or golden calm.
     Calm,
     /// Rolling swell with some whitecaps.

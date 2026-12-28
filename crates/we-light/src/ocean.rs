@@ -33,6 +33,8 @@ use std::f32::consts::PI;
 /// Sea state presets.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default, Reflect)]
 pub enum OceanWaves {
+    /// Small lively water between piers and in bays: knee-high waves, a few whitecaps in a gust.
+    Harbour,
     /// Long low swell, glassy: moonlit or golden calm.
     Calm,
     /// Rolling swell with some whitecaps.
@@ -48,6 +50,7 @@ impl OceanWaves {
             "calm" | "0" => Self::Calm,
             "swell" | "1" => Self::Swell,
             "storm" | "2" => Self::Storm,
+            "harbour" | "harbor" | "3" => Self::Harbour,
             _ => return None,
         })
     }
@@ -55,6 +58,7 @@ impl OceanWaves {
     ///  rad, crest sharpening Σ Q·k·A, detail slope, foam)
     fn spectrum(self) -> (f32, f32, f32, f32, f32, f32, f32) {
         match self {
+            Self::Harbour => (7.0, 0.9, 0.05, 0.9, 0.5, 0.15, 0.16),
             Self::Calm => (34.0, 1.6, 0.06, 0.55, 0.6, 0.09, 0.12),
             Self::Swell => (75.0, 2.5, 0.13, 0.45, 0.9, 0.13, 0.5),
             Self::Storm => (95.0, 3.0, 0.34, 0.62, 1.3, 0.26, 1.0),
@@ -81,8 +85,12 @@ pub struct Ocean {
     pub scatter_color: Color,
     /// Strength of the light through crests.
     pub scatter: f32,
+    /// Small wind waves on top of the big ones, multiplier (0 = none: glassy).
+    pub chop: f32,
     /// Foam amount multiplier (0 = none).
     pub foam: f32,
+    /// Foam that stays on the water behind a crest, 0..1.
+    pub foam_trail: f32,
     /// Spray blown off the high crests (0 = none; storm default 1).
     pub spray: f32,
     /// Wave animation speed multiplier.
@@ -101,11 +109,13 @@ impl Ocean {
             deep_color: Color::linear_rgb(0.02, 0.085, 0.09),
             scatter_color: Color::linear_rgb(0.06, 0.62, 0.42),
             scatter: 1.0,
+            chop: 1.0,
             foam: 1.0,
+            foam_trail: 0.8,
             spray: match waves {
                 OceanWaves::Storm => 1.0,
                 OceanWaves::Swell => 0.35,
-                OceanWaves::Calm => 0.0,
+                OceanWaves::Calm | OceanWaves::Harbour => 0.0,
             },
             speed: 1.0,
             seed: 7,
@@ -118,34 +128,8 @@ impl Ocean {
         build_waves(self, n, lmax, lmin, steep * self.height.max(0.0).sqrt(), spread, chop * self.choppiness, self.seed)
     }
 
-    /// Small waves evaluated per pixel (normals only).
-    pub fn detail_waves(&self, n: usize) -> Vec<Wave> {
-        let (_, lmin, _, spread, _, slope, _) = self.waves.spectrum();
-        let mut rng = self.seed.wrapping_mul(747_796_405).wrapping_add(2_891_336_453);
-        let mut out = Vec::with_capacity(n);
-        let wind = self.wind.normalize_or(Vec2::Y);
-        let base = f32::atan2(wind.y, wind.x);
-        for i in 0..n {
-            let t = if n > 1 { i as f32 / (n - 1) as f32 } else { 0.0 };
-            // from a few times the shortest vertex wave (normals where the grid is too coarse for it) down to 12 cm
-            let lambda = lmin * 5.0 * (0.12 / (lmin * 5.0)).powf(t);
-            let k = 2.0 * PI / lambda;
-            let ang = base + (rnd(&mut rng) * 2.0 - 1.0) * (spread * 1.6 * (1.0 - t) + PI * t);
-            let s = slope / (n as f32).sqrt() * (0.7 + 0.6 * rnd(&mut rng));
-            out.push(Wave {
-                dir: Vec2::new(ang.cos(), ang.sin()),
-                k,
-                amplitude: s / k,
-                omega: (9.81 * k).sqrt() * self.speed,
-                phase: rnd(&mut rng) * 2.0 * PI,
-                q: 0.0,
-            });
-        }
-        out
-    }
-
     /// Sea surface height above the level at world (x, z) at time `t` (seconds of `Time`), from the same
-    /// waves the vertex shader uses (all [`MAX_WAVES`]; lower quality drops only the shortest): float a boat,
+    /// waves the vertex shader uses (all [`MAX_WAVES`]; lower quality drops only the shortest; without the small chop): float a boat,
     /// keep a camera above the crests.
     pub fn height_at(&self, x: f32, z: f32, t: f32) -> f32 {
         self.height_with(&self.waves(MAX_WAVES), x, z, t)
@@ -366,8 +350,14 @@ pub struct OceanQuality {
     pub rings: u32,
     /// Gerstner waves in the vertex shader (≤ 16).
     pub waves: u32,
-    /// Detail waves per pixel (≤ 12).
+    /// Patches of small waves read per pixel (≤ 3; two texture reads each).
     pub detail: u32,
+    /// Earlier moments the foam behind a crest is looked up at (≤ 4).
+    pub trail: u32,
+    /// Lamps that glitter on the water (≤ 8, the strongest ones near the camera).
+    pub lamps: u32,
+    /// Flying droplets per spray cell.
+    pub droplets: u32,
     /// Foam texture (off: flat foam tint from the Jacobian only).
     pub foam_texture: bool,
     /// Sun-facing cloud edge light (one more cloud tap per sky/reflection pixel).
@@ -380,13 +370,13 @@ pub struct OceanQuality {
 
 impl OceanQuality {
     pub fn high() -> Self {
-        OceanQuality { segments: 512, rings: 320, waves: 16, detail: 12, foam_texture: true, cloud_edges: true, ray_steps: 8, spray: 36 }
+        OceanQuality { segments: 512, rings: 320, waves: 16, detail: 3, trail: 4, lamps: 8, droplets: 6, foam_texture: true, cloud_edges: true, ray_steps: 8, spray: 36 }
     }
     pub fn medium() -> Self {
-        OceanQuality { segments: 384, rings: 224, waves: 12, detail: 8, foam_texture: true, cloud_edges: true, ray_steps: 5, spray: 24 }
+        OceanQuality { segments: 384, rings: 224, waves: 12, detail: 3, trail: 3, lamps: 4, droplets: 4, foam_texture: true, cloud_edges: true, ray_steps: 5, spray: 24 }
     }
     pub fn low() -> Self {
-        OceanQuality { segments: 256, rings: 144, waves: 8, detail: 4, foam_texture: true, cloud_edges: false, ray_steps: 0, spray: 0 }
+        OceanQuality { segments: 256, rings: 144, waves: 8, detail: 2, trail: 2, lamps: 2, droplets: 0, foam_texture: true, cloud_edges: false, ray_steps: 0, spray: 0 }
     }
     pub fn preset(name: &str) -> Option<Self> {
         Some(match name {
@@ -411,7 +401,10 @@ impl OceanQuality {
                 self.rings = (self.segments * 5 / 8).max(32);
             }
             "oceanwaves" => self.waves = n(self.waves).clamp(1, 16),
-            "oceandetail" => self.detail = n(self.detail).min(12),
+            "oceandetail" => self.detail = n(self.detail).min(3),
+            "oceantrail" => self.trail = n(self.trail).min(4),
+            "oceanlamps" => self.lamps = n(self.lamps).min(MAX_LAMPS as u32),
+            "droplets" => self.droplets = n(self.droplets).min(8),
             "foam" => self.foam_texture = v != "0",
             "rays" => self.ray_steps = n(self.ray_steps).min(16),
             "spray" => self.spray = n(self.spray).min(64),
@@ -440,7 +433,10 @@ impl Default for OceanQuality {
 
 /// Gerstner waves of the full spectrum (the vertex shader uses the first `OceanQuality::waves`).
 pub const MAX_WAVES: usize = 16;
-const MAX_DETAIL: usize = 12;
+const MAX_LAMPS: usize = 8;
+const MAX_WAKES: usize = 4;
+/// Largest patch of small waves (m) per metre of the shortest long wave, and its limits.
+const CHOP_PATCH: (f32, f32, f32) = (9.0, 5.0, 31.0);
 /// Outer radius of the grid (m): beyond it the sky's horizon haze continues the sea.
 pub const OCEAN_RADIUS: f32 = 12_000.0;
 const INNER_RADIUS: f32 = 0.5;
@@ -461,10 +457,16 @@ pub struct OceanUniform {
     pub light: Vec4,
     pub counts: UVec4,
     pub spray: Vec4,
+    pub chop: Vec4,
+    pub wind: Vec4,
+    pub extra: UVec4,
+    pub lamp_pos: [Vec4; MAX_LAMPS],
+    pub lamp_col: [Vec4; MAX_LAMPS],
+    pub lamp_dir: [Vec4; MAX_LAMPS],
+    pub wake_at: [Vec4; MAX_WAKES],
+    pub wake_size: [Vec4; MAX_WAKES],
     pub waves: [Vec4; MAX_WAVES],
     pub waves_b: [Vec4; MAX_WAVES],
-    pub detail: [Vec4; MAX_DETAIL],
-    pub detail_b: [Vec4; MAX_DETAIL],
 }
 
 impl Default for OceanUniform {
@@ -484,10 +486,16 @@ impl Default for OceanUniform {
             light: Vec4::new(1.0, 1.0, 0.05, 0.0004),
             counts: UVec4::ZERO,
             spray: Vec4::new(0.0, 9.0, 0.0, 0.0),
+            chop: Vec4::new(0.0, 0.06, 24.0, 0.0),
+            wind: Vec4::new(0.0, 1.0, 0.0, 0.0),
+            extra: UVec4::ZERO,
+            lamp_pos: [Vec4::ZERO; MAX_LAMPS],
+            lamp_col: [Vec4::ZERO; MAX_LAMPS],
+            lamp_dir: [Vec4::ZERO; MAX_LAMPS],
+            wake_at: [Vec4::ZERO; MAX_WAKES],
+            wake_size: [Vec4::ZERO; MAX_WAKES],
             waves: [Vec4::ZERO; MAX_WAVES],
             waves_b: [Vec4::ZERO; MAX_WAVES],
-            detail: [Vec4::ZERO; MAX_DETAIL],
-            detail_b: [Vec4::ZERO; MAX_DETAIL],
         }
     }
 }
@@ -521,6 +529,9 @@ pub struct OceanMaterial {
     #[texture(1)]
     #[sampler(2)]
     pub noise: Handle<Image>,
+    #[texture(3, dimension = "2d_array", visibility(vertex, fragment))]
+    #[sampler(4, visibility(vertex, fragment))]
+    pub chop: Handle<Image>,
     pub kind: OceanKind,
 }
 
@@ -569,9 +580,109 @@ impl Material for OceanMaterial {
     }
 }
 
-/// The procedural noise texture shared by sky and sea.
+/// The procedural textures shared by sky and sea: noise, and the loop of small waves ([`crate::chop`]).
 #[derive(Resource, Clone)]
-pub struct OceanNoise(pub Handle<Image>);
+pub struct OceanNoise(pub Handle<Image>, pub Handle<Image>, f32);
+
+impl FromWorld for OceanNoise {
+    fn from_world(world: &mut World) -> Self {
+        let chop = crate::chop::bake(7);
+        let mut images = world.resource_mut::<Assets<Image>>();
+        OceanNoise(images.add(noise_image(512)), images.add(crate::chop::image(&chop)), chop.height_per_slope)
+    }
+}
+
+/// A boat on the [`Ocean`]: put it on an entity you move in x/z and turn around y. It rides the waves by itself
+/// (height, pitch and roll, with the lag of a heavy body), foams around the hull and leaves a wake when it moves.
+#[derive(Component, Clone, Debug, Reflect)]
+#[require(Transform, Afloat)]
+pub struct Floats {
+    /// Hull length along local z (bow at −z) and width along x, m.
+    pub length: f32,
+    pub beam: f32,
+    /// How deep the entity's origin sits under the surface, m (negative = above).
+    pub draft: f32,
+    /// Foam at the hull and behind it.
+    pub wake: bool,
+}
+
+/// How a [`Floats`] boat moves right now (the engine fills it).
+#[derive(Component, Clone, Debug, Default)]
+pub struct Afloat(Option<Motion>);
+
+impl Afloat {
+    /// Speed over the water, m/s (what the wake shows).
+    pub fn way(&self) -> f32 {
+        self.0.as_ref().map_or(0.0, |s| s.way)
+    }
+}
+
+#[derive(Clone, Debug)]
+struct Motion {
+    /// Height, pitch, roll and their speeds.
+    now: Vec3,
+    speed: Vec3,
+    at: Vec2,
+    /// Smoothed speed over the water, m/s.
+    way: f32,
+}
+
+impl Floats {
+    pub fn new(length: f32, beam: f32) -> Floats {
+        Floats { length, beam, draft: 0.0, wake: true }
+    }
+
+    /// One step: `surface` = sea height at a world (x, z). Returns the entity's height and rotation.
+    fn step(&self, state: &mut Afloat, at: Vec2, yaw: f32, dt: f32, surface: impl Fn(Vec2) -> f32) -> (f32, Quat) {
+        let fwd = Vec2::new(-yaw.sin(), -yaw.cos());
+        let side = Vec2::new(-fwd.y, fwd.x);
+        let (l, b) = (self.length.max(0.1) * 0.4, self.beam.max(0.1) * 0.5);
+        let (bow, stern, right, left) = (surface(at + fwd * l), surface(at - fwd * l), surface(at + side * b), surface(at - side * b));
+        let want = Vec3::new((bow + stern + right + left) * 0.25, ((bow - stern) / (2.0 * l)).atan(), ((right - left) / (2.0 * b)).atan());
+        let s = state.0.get_or_insert(Motion { now: want, speed: Vec3::ZERO, at, way: 0.0 });
+        let dt = dt.clamp(0.0, 0.1);
+        if dt > 0.0 {
+            let way = s.at.distance(at) / dt;
+            // a jump is a respawn, not a speed
+            if way < 60.0 {
+                s.way += (way - s.way) * (1.0 - (-2.0 * dt).exp());
+            } else {
+                (s.now, s.speed) = (want, Vec3::ZERO);
+            }
+        }
+        s.at = at;
+        // buoyancy as damped springs: heave of a hull that draws about a beam/4, slower roll, stiffer pitch
+        let heave = (9.81 / (self.beam.max(0.4) * 0.25)).sqrt().min(5.0);
+        let (w, zeta) = (Vec3::new(heave, heave * 1.2, heave * 0.75), Vec3::new(0.55, 0.6, 0.28));
+        // half the step at a time: stable at 10 frames a second
+        for _ in 0..4 {
+            let h = dt * 0.25;
+            s.speed += ((want - s.now) * w * w - s.speed * 2.0 * zeta * w) * h;
+            s.now += s.speed * h;
+        }
+        (s.now.x - self.draft, Quat::from_rotation_y(yaw) * Quat::from_rotation_x(s.now.y) * Quat::from_rotation_z(s.now.z))
+    }
+}
+
+/// Yaw of a boat whose rotation also carries pitch and roll.
+fn yaw_of(r: Quat) -> f32 {
+    let f = r * Vec3::NEG_Z;
+    f32::atan2(-f.x, -f.z)
+}
+
+fn float_boats(time: Res<Time>, oceans: Query<(&Ocean, &GlobalTransform)>, mut boats: Query<(&Floats, &mut Afloat, &mut Transform)>) {
+    let Some((ocean, level)) = oceans.iter().next() else { return };
+    if boats.is_empty() {
+        return;
+    }
+    let (waves, level, t) = (ocean.waves(MAX_WAVES), level.translation().y, time.elapsed_secs());
+    for (f, mut state, mut tr) in &mut boats {
+        let yaw = yaw_of(tr.rotation);
+        let (y, rot) = f.step(&mut state, tr.translation.xz(), yaw, time.delta_secs(), |p| ocean.height_with(&waves, p.x, p.y, t));
+        tr.translation.y = level + y;
+        tr.rotation = rot;
+    }
+}
 
 /// Live numbers for reports (`scene.ocean`).
 #[derive(Resource, Clone, Debug, Default)]
@@ -580,6 +691,7 @@ pub struct OceanStats {
     pub triangles: u32,
     pub waves: u32,
     pub detail: u32,
+    pub lamps: u32,
     pub quality: String,
     /// Sum of the wave amplitudes (m): roughly half the highest crest-to-trough.
     pub amplitude: f32,
@@ -604,21 +716,9 @@ impl Plugin for OceanPlugin {
             .init_resource::<OceanStats>()
             .register_type::<Ocean>()
             .register_type::<Sky>()
-            .add_systems(PostUpdate, (build_ocean, build_sky, update_params).chain().before(bevy::transform::TransformSystems::Propagate));
+            .register_type::<Floats>()
+            .add_systems(PostUpdate, (float_boats, build_ocean, build_sky, update_params).chain().before(bevy::transform::TransformSystems::Propagate));
     }
-}
-
-fn noise_handle(commands: &mut Commands, have: &Option<Res<OceanNoise>>, images: &mut Assets<Image>, made: &mut Option<Handle<Image>>) -> Handle<Image> {
-    if let Some(n) = have {
-        return n.0.clone();
-    }
-    if let Some(h) = made {
-        return h.clone();
-    }
-    let h = images.add(noise_image(512));
-    commands.insert_resource(OceanNoise(h.clone()));
-    *made = Some(h.clone());
-    h
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -627,23 +727,27 @@ fn build_ocean(
     q: Res<OceanQuality>,
     oceans: Query<(Entity, Option<&OceanBuilt>), With<Ocean>>,
     noise: Option<Res<OceanNoise>>,
-    mut images: ResMut<Assets<Image>>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut mats: ResMut<Assets<OceanMaterial>>,
     sprays: Query<(Entity, &ChildOf), With<OceanSpray>>,
     mut stats: ResMut<OceanStats>,
-    mut made: Local<Option<Handle<Image>>>,
 ) {
+    // baked when the first sea or sky appears: a game without them pays nothing
+    let Some(noise) = noise else {
+        if !oceans.is_empty() {
+            commands.init_resource::<OceanNoise>();
+        }
+        return;
+    };
     for (e, built) in &oceans {
         if built.is_some_and(|b| b.quality == *q) {
             continue;
         }
-        let tex = noise_handle(&mut commands, &noise, &mut images, &mut made);
         let mesh = polar_grid(q.segments, q.rings);
         stats.vertices = (q.segments * q.rings + 1) as u32;
         stats.triangles = q.segments * (2 * q.rings - 1);
         stats.quality = q.name().into();
-        let mat = mats.add(OceanMaterial { params: OceanUniform::default(), noise: tex, kind: OceanKind::Surface });
+        let mat = mats.add(OceanMaterial { params: OceanUniform::default(), noise: noise.0.clone(), chop: noise.1.clone(), kind: OceanKind::Surface });
         commands.entity(e).insert((
             Mesh3d(meshes.add(mesh)),
             MeshMaterial3d(mat),
@@ -658,10 +762,9 @@ fn build_ocean(
             }
         }
         if q.spray > 0 {
-            let tex = noise_handle(&mut commands, &noise, &mut images, &mut made);
-            commands.spawn((
-                Mesh3d(meshes.add(spray_quads(q.spray * q.spray))),
-                MeshMaterial3d(mats.add(OceanMaterial { params: OceanUniform::default(), noise: tex, kind: OceanKind::Spray })),
+                commands.spawn((
+                Mesh3d(meshes.add(spray_quads(q.spray * q.spray * (1 + q.droplets)))),
+                MeshMaterial3d(mats.add(OceanMaterial { params: OceanUniform::default(), noise: noise.0.clone(), chop: noise.1.clone(), kind: OceanKind::Spray })),
                 Transform::default(),
                 Visibility::default(),
                 NoFrustumCulling,
@@ -693,14 +796,17 @@ fn build_sky(
     mut commands: Commands,
     skies: Query<Entity, (With<Sky>, Without<SkyBuilt>)>,
     noise: Option<Res<OceanNoise>>,
-    mut images: ResMut<Assets<Image>>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut mats: ResMut<Assets<OceanMaterial>>,
-    mut made: Local<Option<Handle<Image>>>,
 ) {
+    let Some(noise) = noise else {
+        if !skies.is_empty() {
+            commands.init_resource::<OceanNoise>();
+        }
+        return;
+    };
     for e in &skies {
-        let tex = noise_handle(&mut commands, &noise, &mut images, &mut made);
-        let mat = mats.add(OceanMaterial { params: OceanUniform::default(), noise: tex, kind: OceanKind::Sky });
+        let mat = mats.add(OceanMaterial { params: OceanUniform::default(), noise: noise.0.clone(), chop: noise.1.clone(), kind: OceanKind::Sky });
         commands.entity(e).insert((
             Mesh3d(meshes.add(sky_cube())),
             MeshMaterial3d(mat),
@@ -720,7 +826,7 @@ fn lin(c: Color) -> Vec3 {
 }
 
 /// Builds the shared uniform from the sky, the ocean, the first directional light and the quality.
-pub fn make_uniform(sky: &Sky, ocean: Option<(&Ocean, f32)>, light: Option<(Vec3, Color, f32)>, q: &OceanQuality) -> OceanUniform {
+pub fn make_uniform(sky: &Sky, ocean: Option<(&Ocean, f32)>, light: Option<(Vec3, Color, f32)>, q: &OceanQuality, chop_height: f32) -> OceanUniform {
     let (dir, color, lux) = light.unwrap_or((Vec3::new(0.0, 0.2, -1.0).normalize(), Color::WHITE, std::f32::consts::PI));
     let c = lin(color);
     let c = c / c.max_element().max(1.0e-4);
@@ -743,24 +849,21 @@ pub fn make_uniform(sky: &Sky, ocean: Option<(&Ocean, f32)>, light: Option<(Vec3
         // always the full spectrum, truncated: lower quality drops the shortest waves only
         let mut waves = o.waves(MAX_WAVES);
         waves.truncate(q.waves.clamp(1, MAX_WAVES as u32) as usize);
-        let mut detail = o.detail_waves(MAX_DETAIL);
-        detail.truncate(q.detail.min(MAX_DETAIL as u32) as usize);
         for (i, w) in waves.iter().enumerate() {
             u.waves[i] = Vec4::new(w.dir.x, w.dir.y, w.k, w.amplitude);
             u.waves_b[i] = Vec4::new(w.omega, w.phase, w.q, 0.0);
         }
-        for (i, w) in detail.iter().enumerate() {
-            u.detail[i] = Vec4::new(w.dir.x, w.dir.y, w.k, w.k * w.amplitude);
-            u.detail_b[i] = Vec4::new(w.omega, w.phase, 0.0, 0.0);
-        }
         u.counts.x = waves.len() as u32;
-        u.counts.y = detail.len() as u32;
         let amp: f32 = waves.iter().map(|w| w.amplitude).sum();
-        let (_, _, _, _, _, _, foam) = o.waves.spectrum();
+        let (_, lmin, _, _, _, slope, foam) = o.waves.spectrum();
+        let patch = (lmin * CHOP_PATCH.0).clamp(CHOP_PATCH.1, CHOP_PATCH.2);
+        u.chop = Vec4::new(0.45 * slope * o.chop.max(0.0), chop_height, patch, q.detail.min(3) as f32);
+        let wind = o.wind.normalize_or(Vec2::Y);
+        u.wind = Vec4::new(wind.x, wind.y, o.foam_trail.clamp(0.0, 1.0), q.trail.min(4) as f32);
         u.deep = lin(o.deep_color).extend(sky.haze);
         u.scatter = lin(o.scatter_color).extend(o.scatter);
         u.misc = Vec4::new(level, 1.0, foam * o.foam, sky.stars);
-        u.spray = Vec4::new(q.spray as f32, 7.0, o.spray, 0.0);
+        u.spray = Vec4::new(q.spray as f32, 7.0, o.spray, q.droplets as f32);
         let ratio = (OCEAN_RADIUS / INNER_RADIUS).powf(1.0 / (q.rings.max(2) - 1) as f32) - 1.0;
         // base slope variance: the sub-pixel capillary roughness that is never modelled
         u.light = Vec4::new(lux / PI, amp.max(0.05), ratio, 0.0025 + 0.002 * foam);
@@ -768,41 +871,91 @@ pub fn make_uniform(sky: &Sky, ocean: Option<(&Ocean, f32)>, light: Option<(Vec3
     u
 }
 
-#[allow(clippy::type_complexity)]
+#[allow(clippy::type_complexity, clippy::too_many_arguments)]
 fn update_params(
     q: Res<OceanQuality>,
+    noise: Option<Res<OceanNoise>>,
     skies: Query<&Sky>,
     oceans: Query<(&Ocean, &GlobalTransform, &MeshMaterial3d<OceanMaterial>)>,
     // the sky dome and the spray take the first ocean's parameters
-    others: Query<&MeshMaterial3d<OceanMaterial>, Without<Ocean>>,
+    others: Query<(&MeshMaterial3d<OceanMaterial>, Has<Sky>), Without<Ocean>>,
     lights: Query<(&DirectionalLight, &GlobalTransform)>,
+    points: Query<(&PointLight, &GlobalTransform, &ViewVisibility)>,
+    spots: Query<(&SpotLight, &GlobalTransform, &ViewVisibility)>,
+    boats: Query<(&Floats, &Afloat, &Transform)>,
+    cams: Query<(&Camera, &GlobalTransform), With<Camera3d>>,
     mut mats: ResMut<Assets<OceanMaterial>>,
     mut stats: ResMut<OceanStats>,
 ) {
+    let Some(noise) = noise else { return };
     let default_sky = Sky::default();
     let sky = skies.iter().next().unwrap_or(&default_sky);
     let light = lights.iter().next().map(|(l, g)| (g.back().as_vec3(), l.color, l.illuminance));
     let first = oceans.iter().next();
-    let u = make_uniform(sky, first.map(|(o, g, _)| (o, g.translation().y)), light, &q);
-    if let Some((o, _, _)) = first {
-        stats.waves = u.counts.x;
-        stats.detail = u.counts.y;
-        stats.amplitude = o.waves(MAX_WAVES).iter().take(q.waves as usize).map(|w| w.amplitude).sum();
-    }
-    for m in &others {
-        if mats.get(&m.0).is_some_and(|mat| mat.params != u)
-            && let Some(mut mat) = mats.get_mut(&m.0)
-        {
-            mat.params = u;
+    let eye = cams.iter().find(|(c, _)| c.is_active).map_or(Vec3::ZERO, |(_, g)| g.translation());
+    // colour × candela, range, spot (direction, inner, outer)
+    let mut lamps: Vec<(f32, Vec3, Vec3, f32, Vec4, f32)> = vec![];
+    let mut add = |at: Vec3, color: Color, lumens: f32, range: f32, dir: Vec4, outer: f32| {
+        let c = lin(color) * lumens / (4.0 * PI);
+        let far = (at.distance(eye) - range).max(0.0);
+        if c.max_element() > 0.0 && far < 400.0 {
+            lamps.push((c.max_element() / (400.0 + at.distance_squared(eye)), at, c, range, dir, outer));
         }
+    };
+    if first.is_some() && q.lamps > 0 {
+        for (l, g, v) in &points {
+            if v.get() {
+                add(g.translation(), l.color, l.intensity, l.range, Vec4::ZERO, -2.0);
+            }
+        }
+        for (l, g, v) in &spots {
+            if v.get() {
+                let inner = l.inner_angle.min(l.outer_angle - 0.01).cos();
+                add(g.translation(), l.color, l.intensity, l.range, g.forward().as_vec3().extend(inner), l.outer_angle.cos());
+            }
+        }
+    }
+    lamps.sort_by(|a, b| b.0.total_cmp(&a.0));
+    lamps.truncate(q.lamps.min(MAX_LAMPS as u32) as usize);
+    let mut near: Vec<_> = boats.iter().filter(|(f, a, _)| f.wake && a.0.is_some()).collect();
+    near.sort_by(|a, b| a.2.translation.distance_squared(eye).total_cmp(&b.2.translation.distance_squared(eye)));
+    let full = |o: Option<(&Ocean, f32)>| {
+        let mut u = make_uniform(sky, o, light, &q, noise.2);
+        for (i, (_, at, c, range, dir, outer)) in lamps.iter().enumerate() {
+            u.lamp_pos[i] = at.extend(1.0 / (range * range).max(1.0e-4));
+            u.lamp_col[i] = (*c / u.light.x.max(1.0e-4)).extend(*outer);
+            u.lamp_dir[i] = *dir;
+        }
+        u.extra.x = lamps.len() as u32;
+        for (i, (f, a, tr)) in near.iter().take(MAX_WAKES).enumerate() {
+            let yaw = yaw_of(tr.rotation);
+            u.wake_at[i] = Vec4::new(tr.translation.x, tr.translation.z, -yaw.sin(), -yaw.cos());
+            u.wake_size[i] = Vec4::new(f.length, f.beam, a.way(), 0.0);
+            u.extra.y = i as u32 + 1;
+        }
+        u
+    };
+    if let Some((o, _, _)) = first {
+        let amplitude = o.waves(MAX_WAVES).iter().take(q.waves as usize).map(|w| w.amplitude).sum();
+        if (stats.detail, stats.lamps, stats.amplitude) != (q.detail, lamps.len() as u32, amplitude) {
+            (stats.waves, stats.detail, stats.lamps, stats.amplitude) = (q.waves, q.detail, lamps.len() as u32, amplitude);
+        }
+    }
+    let mut set = |m: &Handle<OceanMaterial>, u: &OceanUniform| {
+        if mats.get(m).is_some_and(|mat| mat.params != *u)
+            && let Some(mut mat) = mats.get_mut(m)
+        {
+            mat.params = *u;
+        }
+    };
+    let u = full(first.map(|(o, g, _)| (o, g.translation().y)));
+    // lamps and boats move every frame: the sky does not show them, so its buffer stays
+    let still = make_uniform(sky, first.map(|(o, g, _)| (o, g.translation().y)), light, &q, noise.2);
+    for (m, kind) in &others {
+        set(&m.0, if kind { &still } else { &u });
     }
     for (o, g, m) in &oceans {
-        let u = make_uniform(sky, Some((o, g.translation().y)), light, &q);
-        if mats.get(&m.0).is_some_and(|mat| mat.params != u)
-            && let Some(mut mat) = mats.get_mut(&m.0)
-        {
-            mat.params = u;
-        }
+        set(&m.0, &full(Some((o, g.translation().y))));
     }
 }
 
@@ -1005,7 +1158,7 @@ mod tests {
 
     #[test]
     fn gerstner_no_loops_and_height() {
-        for w in [OceanWaves::Calm, OceanWaves::Swell, OceanWaves::Storm] {
+        for w in [OceanWaves::Harbour, OceanWaves::Calm, OceanWaves::Swell, OceanWaves::Storm] {
             let o = Ocean::new(w);
             let waves = o.waves(16);
             let sum_qka: f32 = waves.iter().map(|w| w.q * w.k * w.amplitude).sum();
@@ -1040,5 +1193,71 @@ mod tests {
         assert!(q.set("ocean", "low") && q == OceanQuality::low());
         assert!(q.set("oceanwaves", "40") && q.waves == 16);
         assert!(!q.set("nope", "1"));
+    }
+
+    #[test]
+    fn a_boat_rides_the_waves() {
+        let o = Ocean::new(OceanWaves::Swell);
+        let waves = o.waves(MAX_WAVES);
+        for fps in [10.0f32, 60.0] {
+            let (f, mut a) = (Floats::new(8.0, 3.0), Afloat::default());
+            let (mut err, mut n, mut tilt) = (0.0f32, 0, 0.0f32);
+            for i in 0..(fps * 40.0) as u32 {
+                let t = i as f32 / fps;
+                let at = Vec2::new(2.0 * t, -3.0 * t);
+                let (y, r) = f.step(&mut a, at, 0.7, 1.0 / fps, |p| o.height_with(&waves, p.x, p.y, t));
+                assert!((yaw_of(r) - 0.7).abs() < 0.12, "yaw kept: {}", yaw_of(r));
+                err += (y - o.height_with(&waves, at.x, at.y, t)).abs();
+                tilt = tilt.max((r * Vec3::Y).angle_between(Vec3::Y));
+                n += 1;
+            }
+            let amp: f32 = waves.iter().map(|w| w.amplitude).sum();
+            assert!(err / (n as f32) < amp * 0.12, "{fps} fps: mean error {} of {amp}", err / n as f32);
+            assert!((0.03..0.6).contains(&tilt), "tilt {tilt}");
+            assert!((a.way() - 13.0f32.sqrt()).abs() < 0.1, "way {}", a.way());
+        }
+        let (f, mut a) = (Floats::new(8.0, 3.0), Afloat::default());
+        f.step(&mut a, Vec2::ZERO, 0.0, 0.016, |_| 0.0);
+        f.step(&mut a, Vec2::new(500.0, 0.0), 0.0, 0.016, |_| 2.0);
+        assert!(a.way() < 1.0, "a respawn is not a speed");
+    }
+
+    /// WE-0003: the sea shader parses and validates with no extra capabilities (its Bevy imports stubbed), the
+    /// uniform has the size the Rust side writes; WE-0002: no texture bound to a `let`.
+    #[test]
+    fn shader_validates() {
+        let src = include_str!("ocean.wesl");
+        let mut out = String::from(
+            "struct View { clip_from_view: mat4x4<f32>, world_from_view: mat4x4<f32>, world_position: vec3<f32>, exposure: f32, viewport: vec4<f32> }\n\
+             struct Globals { time: f32 }\n\
+             @group(0) @binding(0) var<uniform> view: View;\n@group(0) @binding(1) var<uniform> globals: Globals;\n\
+             fn position_world_to_clip(p: vec3<f32>) -> vec4<f32> { return view.clip_from_view * vec4(p, 1.0); }\n",
+        );
+        let mut skip = false;
+        for l in src.lines() {
+            let t = l.trim_start();
+            if t.starts_with("import ") || t.contains(") import ") {
+                continue;
+            }
+            // the tone mapping block needs Bevy's own shader
+            if t.starts_with("@if(") {
+                skip = true;
+            }
+            if skip {
+                skip = t != "}";
+                continue;
+            }
+            assert!(!(t.starts_with("let ") && (t.contains("= noise_texture;") || t.contains("= chop_texture;") || t.contains("_sampler;"))), "{l}");
+            assert!(!t.contains("textureSample("), "implicit-derivative sample: {l}");
+            out.push_str(&l.replace("constants::MATERIAL_BIND_GROUP", "1"));
+            out.push('\n');
+        }
+        let m = naga::front::wgsl::parse_str(&out).unwrap_or_else(|e| panic!("{}", e.emit_to_string(&out)));
+        naga::valid::Validator::new(naga::valid::ValidationFlags::all(), naga::valid::Capabilities::empty())
+            .validate(&m)
+            .unwrap_or_else(|e| panic!("{e:?}"));
+        let (_, ty) = m.types.iter().find(|(_, t)| t.name.as_deref() == Some("OceanUniform")).unwrap();
+        let naga::TypeInner::Struct { span, .. } = ty.inner else { panic!() };
+        assert_eq!(span as u64, OceanUniform::min_size().get());
     }
 }
