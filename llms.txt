@@ -227,7 +227,10 @@ fn populate(mut commands: Commands, ground: Res<Heightfield>, assets: Res<AssetS
   glow of bright things, film tone curve, colour grade, vignette, grain. Also `Look::blockbuster()` (hard contrast, teal and orange,
   streaks from lamps), `Look::night()`, `Look::golden()` (sunset), `.bars(2.39)`; change fields: `Look { glow: 0.3, ..Look::night() }`,
   `film: Film { exposure (stops), contrast, saturation, warmth -1..1, shadows, highlights, tint, vignette, grain, bars }`, also while the
-  game runs (`ResMut<Look>`: flash, fade). Things glow when `emissive` is far above 1 (lamps 20-60, windows 2-6). Do not add `Bloom`,
+  game runs (`ResMut<Look>`: flash, fade). Things glow when `emissive` is far above 1 (lamps 20-60, windows 2-6).
+  Haze on dark places under a bright sky: `glow_from: 2.0` (only brighter light glows), `glow_spread: 0.3` (0.7 = whole screen); `golden()` has both.
+  Things look glued together or float: `contact: 1.0` darkens gaps, corners and the ground under things, moving ones too; `contact_radius`
+  = half the size of what touches, m (off by default; iPhone 11 at 30 fps: +2.6 ms GPU). Try `?contact=1&contactradius=0.8&glowfrom=2`. Do not add `Bloom`,
   `Tonemapping` or `ColorGrading` yourself next to it. `?look=off|cinema|blockbuster|night|golden` compares. iPhone 11: +1.4 ms GPU.
 - Wet road, puddles: `Wet::default()` next to `Mesh3d(Plane3d)` + `MeshMaterial3d<StandardMaterial>` (asphalt with normal and ORM
   textures); fields `film`, `puddles`, `size`, `rain` (0..1). One flat mesh per street, surface at the entity's origin, not a `ClusterMesh`;

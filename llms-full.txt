@@ -232,7 +232,10 @@ fn populate(mut commands: Commands, ground: Res<Heightfield>, assets: Res<AssetS
   glow of bright things, film tone curve, colour grade, vignette, grain. Also `Look::blockbuster()` (hard contrast, teal and orange,
   streaks from lamps), `Look::night()`, `Look::golden()` (sunset), `.bars(2.39)`; change fields: `Look { glow: 0.3, ..Look::night() }`,
   `film: Film { exposure (stops), contrast, saturation, warmth -1..1, shadows, highlights, tint, vignette, grain, bars }`, also while the
-  game runs (`ResMut<Look>`: flash, fade). Things glow when `emissive` is far above 1 (lamps 20-60, windows 2-6). Do not add `Bloom`,
+  game runs (`ResMut<Look>`: flash, fade). Things glow when `emissive` is far above 1 (lamps 20-60, windows 2-6).
+  Haze on dark places under a bright sky: `glow_from: 2.0` (only brighter light glows), `glow_spread: 0.3` (0.7 = whole screen); `golden()` has both.
+  Things look glued together or float: `contact: 1.0` darkens gaps, corners and the ground under things, moving ones too; `contact_radius`
+  = half the size of what touches, m (off by default; iPhone 11 at 30 fps: +2.6 ms GPU). Try `?contact=1&contactradius=0.8&glowfrom=2`. Do not add `Bloom`,
   `Tonemapping` or `ColorGrading` yourself next to it. `?look=off|cinema|blockbuster|night|golden` compares. iPhone 11: +1.4 ms GPU.
 - Wet road, puddles: `Wet::default()` next to `Mesh3d(Plane3d)` + `MeshMaterial3d<StandardMaterial>` (asphalt with normal and ORM
   textures); fields `film`, `puddles`, `size`, `rain` (0..1). One flat mesh per street, surface at the entity's origin, not a `ClusterMesh`;
@@ -2120,8 +2123,17 @@ pub enum FramePace {
 pub struct Look {
     /// Glow of bright light, 0..1. Lamps glow when their `emissive` is well above 1 (5..50).
     pub glow: f32,
+    /// How wide the glow spreads, 0..1: 0.7 = across the whole screen (haze), 0.2 = close around the lamp.
+    pub glow_spread: f32,
+    /// Only light brighter than this glows; 0 = everything a little. Under a bright sky set it above the sky's
+    /// brightness: lamps keep their glow and the dark places stay clear.
+    pub glow_from: f32,
     /// Stretches the glow sideways, 1 = round, 4 = the streaks of an anamorphic lens.
     pub streak: f32,
+    /// Darker corners, gaps and ground under things, 0 = off, 1 = natural, 2 = heavy. Moving things too.
+    pub contact: f32,
+    /// How far things darken each other, metres: about half the size of the things that touch.
+    pub contact_radius: f32,
     /// Tone curve and grade.
     pub film: Film,
 }
@@ -2132,7 +2144,8 @@ impl Look {
     pub fn blockbuster() -> Look;
     /// Night in a city: deep blue shadows, every lamp blooms.
     pub fn night() -> Look;
-    /// The hour before sunset: warm all over, gentle contrast.
+    /// The hour before sunset: warm all over, gentle contrast. Only the sun and lamps glow: a glow of the whole bright
+    /// sky lies on the dark places as haze.
     pub fn golden() -> Look;
     /// Black bars of the wide screen: `Look::cinema().bars(2.39)`.
     pub fn bars(self, aspect: f32) -> Look;

@@ -159,7 +159,7 @@ pub(crate) fn build(app: &mut App, shared: SharedStats) {
                     .after(shared_shadow_pass::<LATE_SHADOW_PASS>)
                     .before(Core3dSystems::MainPass),
                 (cluster_select_pass, cluster_draw_pass).chain().in_set(Core3dSystems::MainPass).before(main_opaque_pass_3d),
-                cluster_late_pass.in_set(Core3dSystems::MainPass).after(main_opaque_pass_3d).before(main_transparent_pass_3d),
+                cluster_late_pass.in_set(crate::ClusterLatePass).in_set(Core3dSystems::MainPass).after(main_opaque_pass_3d).before(main_transparent_pass_3d),
             ),
         );
 }

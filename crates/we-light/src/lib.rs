@@ -22,6 +22,7 @@ use bevy::light::{DirectionalLightShadowMap, PointLightShadowMap, ShadowFilterin
 use bevy::prelude::*;
 
 pub mod bake;
+pub mod contact;
 pub mod film;
 pub mod fog;
 pub mod mirror;
@@ -32,6 +33,7 @@ pub mod weather;
 pub mod webfix;
 pub mod wet;
 
+pub use contact::{ContactPass, ContactPlugin, ContactShade};
 pub use film::{Film, FilmPlugin};
 pub use wet::{Wet, WetPlugin};
 pub use fog::{NightFog, NightFogPlugin};
