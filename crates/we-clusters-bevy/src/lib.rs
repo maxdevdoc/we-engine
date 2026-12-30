@@ -41,6 +41,11 @@ pub use texture::WetexLoader;
 #[derive(bevy::ecs::schedule::SystemSet, Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct ClusterShadowPass;
 
+/// The clusters drawn after Bevy's opaque pass (hidden last frame, visible now). A pass that needs the finished opaque
+/// picture or its depth comes after this one.
+#[derive(bevy::ecs::schedule::SystemSet, Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct ClusterLatePass;
+
 use bevy::asset::AssetId;
 use bevy::image::{ImageAddressMode, ImageFilterMode, ImageLoaderSettings, ImageSampler, ImageSamplerDescriptor};
 use bevy::platform::collections::HashMap;

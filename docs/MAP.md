@@ -38,13 +38,13 @@ the repository is ~500k tokens of Rust and ~150k tokens of docs.
 
 | crate | what it is | lines of Rust |
 |---|---|---|
-| `we` | # we — 3D games for the web (WebGPU PWA) written by agents | 8545 |
+| `we` | # we — 3D games for the web (WebGPU PWA) written by agents | 8641 |
 | `we-cli` | `we`: build, serve and run the engine on real targets; every result is JSON, every failure a `WE-xxxx` code | 6885 |
 | `we-cluster` | `we-cluster`: offline cluster LOD DAG builder ("Nanite-lite" for WebGPU without 64-bit atomics) | 9214 |
-| `we-clusters-bevy` | `we-clusters-bevy`: GPU cluster LOD ("Nanite-lite") runtime for Bevy 0.20 on WebGPU. | 6227 |
+| `we-clusters-bevy` | `we-clusters-bevy`: GPU cluster LOD ("Nanite-lite") runtime for Bevy 0.20 on WebGPU. | 6232 |
 | `we-compat` | Browser compatibility layer of `we`. | 1330 |
 | `we-doc-examples` | Goal C9 ("all examples are tests"): the ```rust blocks of llms.txt and docs/agent-guide.md and the `we new` | 68 |
-| `we-light` | `we-light`: night lighting that looks good and fits a phone (week 6). | 5292 |
+| `we-light` | `we-light`: night lighting that looks good and fits a phone (week 6). | 5664 |
 | `we-mcp` | we-mcp: MCP server over stdio (newline-delimited JSON-RPC 2.0). Hand-written: initialize, ping, | 358 |
 | `we-physics` | # we-physics — materials and physics for agent-written games | 3096 |
 | `we-probes` | `we-probes`: a memoized lighting cache for WebGPU (no hardware ray tracing) and the reflective surfaces that | 2307 |
@@ -72,9 +72,9 @@ Open a file from this list at the part you need (`grep -n 'fn name'`, then read 
 | `src/sound.rs` | 287 | Sound (feature `audio`): procedural sounds on Bevy audio (rodio → cpal → WebAudio on the web), so a game |
 | `src/soundfile.rs` | 286 | The game's own sound files: effects, voices, music ([`SoundFile`], [`Mixer`]; decision 0036). The browser decodes |
 | `src/sense.rs` | 278 | What a game asks about the space around the player: who is inside a [`Zone`], what a ray hits ([`Rays`]). |
+| `src/look.rs` | 261 | The film look of the whole game in one resource (decision 0038). |
 | `src/pace.rs` | 252 | Frame pace (decision 0040): when a 60 Hz screen keeps missing frames (a phone that got hot slows its CPU and GPU |
 | `src/config.rs` | 247 | Run configuration: page URL query (web) or `--k v` args / `WE_QUERY` (native), device profile choice. |
-| `src/look.rs` | 165 | The film look of the whole game in one resource (decision 0038). |
 | `src/weather.rs` | 158 | Weather and fire: the [`Weather`] resource (`Clear / Fog / Rain / Snow`, intensity, wind) and the [`Fire`] |
 
 ### we-cli (+2 smaller files)
@@ -125,7 +125,7 @@ Open a file from this list at the part you need (`grep -n 'fn name'`, then read 
 |---|---|---|
 | `src/render.rs` | 3270 | Render-world side: GPU assets, per-view buffers, compute selection, indirect draws, shadows, stats. |
 | `src/shaders/draw.wgsl` | 863 | we-clusters-bevy: raster of the selected clusters (common.wgsl is prepended; the Rust side replaces |
-| `src/lib.rs` | 674 | `we-clusters-bevy`: GPU cluster LOD ("Nanite-lite") runtime for Bevy 0.20 on WebGPU. |
+| `src/lib.rs` | 679 | `we-clusters-bevy`: GPU cluster LOD ("Nanite-lite") runtime for Bevy 0.20 on WebGPU. |
 | `src/asset.rs` | 598 | `.wecl` as a Bevy asset: the file bytes are kept as-is (they are uploaded to storage buffers |
 | `src/stream.rs` | 569 | Streaming of cluster levels and texture mips by visibility (ADR 0025). |
 | `src/wecl_layout.rs` | 355 | `.wecl` streaming layout (docs/formats/wecl.md, «Стриминг»): pure byte functions, no Bevy. |
@@ -145,7 +145,7 @@ Open a file from this list at the part you need (`grep -n 'fn name'`, then read 
 | `src/lib.rs` | 161 | Browser compatibility layer of `we`. |
 | `tests/pipeline_cost.rs` | 152 | Which texture types does each pipeline of a page load really use? |
 
-### we-light (+5 smaller files)
+### we-light (+6 smaller files)
 
 | file | lines | what |
 |---|---|---|
@@ -154,8 +154,9 @@ Open a file from this list at the part you need (`grep -n 'fn name'`, then read 
 | `src/ocean.wesl` | 664 | we-light ocean + sky (one file, entry points picked by the materials' `specialize`). |
 | `src/bake.rs` | 602 | Offline light baker (native, CPU, deterministic) + the runtime loader for its output. |
 | `src/fog.rs` | 524 | Cheap volumetric fog with visible flashlight / moon shafts. |
-| `src/lib.rs` | 491 | `we-light`: night lighting that looks good and fits a phone (week 6). |
+| `src/lib.rs` | 493 | `we-light`: night lighting that looks good and fits a phone (week 6). |
 | `src/weather.wgsl` | 471 | Weather and fire particles (decision 0032): rain streaks, snowflakes, splashes/ripples, flames, embers and |
+| `src/contact.rs` | 370 | Contact shading: corners, gaps between things and the ground under them are darker (decision 0044). |
 | `src/mirror.rs` | 298 | Planar mirrors of any orientation, budget-limited (generalises the water reflection camera). |
 | `src/water.rs` | 279 | Lake surface for mobile. |
 | `src/film.rs` | 262 | The film pass: tone curve, colour grade, vignette, grain and bars in one full-screen pass (decision 0038). |
@@ -281,3 +282,4 @@ The title is the conclusion. Read a record only when you change what it decided.
 - `0041` A player's phone times the GPU rarely once quality has settled (1k tokens)
 - `0042` A livelier sea: baked small waves, foam that stays, lamps, boats (1k tokens)
 - `0043` The stall a minute in: Safari recompiles the game; nothing shipped against it (1k tokens)
+- `0044` Contact shading from the depth we already have, glow without haze (1k tokens)

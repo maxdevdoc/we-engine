@@ -54,7 +54,7 @@ fn level_name(q: FogQuality) -> &'static str {
 }
 
 /// The `effects` knob in force (`?fx=` wins; snapshots without pinned knobs use High: the same picture on every device).
-fn effects_level(cfg: &RunConfig, knobs: Option<&QualityKnobs>) -> FogQuality {
+pub(crate) fn effects_level(cfg: &RunConfig, knobs: Option<&QualityKnobs>) -> FogQuality {
     let level = knobs.map_or(FogQuality::High, |k| k.effects);
     let level = if cfg.snapshot && cfg.knobs.is_none() { FogQuality::High } else { level };
     match cfg.get("fx").as_deref() {
