@@ -44,7 +44,7 @@ the repository is ~500k tokens of Rust and ~150k tokens of docs.
 | `we-clusters-bevy` | `we-clusters-bevy`: GPU cluster LOD ("Nanite-lite") runtime for Bevy 0.20 on WebGPU. | 6232 |
 | `we-compat` | Browser compatibility layer of `we`. | 1330 |
 | `we-doc-examples` | Goal C9 ("all examples are tests"): the ```rust blocks of llms.txt and docs/agent-guide.md and the `we new` | 68 |
-| `we-light` | `we-light`: night lighting that looks good and fits a phone (week 6). | 5664 |
+| `we-light` | `we-light`: night lighting that looks good and fits a phone (week 6). | 6052 |
 | `we-mcp` | we-mcp: MCP server over stdio (newline-delimited JSON-RPC 2.0). Hand-written: initialize, ping, | 358 |
 | `we-physics` | # we-physics — materials and physics for agent-written games | 3096 |
 | `we-probes` | `we-probes`: a memoized lighting cache for WebGPU (no hardware ray tracing) and the reflective surfaces that | 2307 |
@@ -145,7 +145,7 @@ Open a file from this list at the part you need (`grep -n 'fn name'`, then read 
 | `src/lib.rs` | 161 | Browser compatibility layer of `we`. |
 | `tests/pipeline_cost.rs` | 152 | Which texture types does each pipeline of a page load really use? |
 
-### we-light (+6 smaller files)
+### we-light (+7 smaller files)
 
 | file | lines | what |
 |---|---|---|
@@ -154,8 +154,9 @@ Open a file from this list at the part you need (`grep -n 'fn name'`, then read 
 | `src/ocean.wesl` | 664 | we-light ocean + sky (one file, entry points picked by the materials' `specialize`). |
 | `src/bake.rs` | 602 | Offline light baker (native, CPU, deterministic) + the runtime loader for its output. |
 | `src/fog.rs` | 524 | Cheap volumetric fog with visible flashlight / moon shafts. |
-| `src/lib.rs` | 493 | `we-light`: night lighting that looks good and fits a phone (week 6). |
+| `src/lib.rs` | 495 | `we-light`: night lighting that looks good and fits a phone (week 6). |
 | `src/weather.wgsl` | 471 | Weather and fire particles (decision 0032): rain streaks, snowflakes, splashes/ripples, flames, embers and |
+| `src/glow.rs` | 386 | Glow around bright light that does not blink under temporal smoothing (decision 0045). |
 | `src/contact.rs` | 370 | Contact shading: corners, gaps between things and the ground under them are darker (decision 0044). |
 | `src/mirror.rs` | 298 | Planar mirrors of any orientation, budget-limited (generalises the water reflection camera). |
 | `src/water.rs` | 279 | Lake surface for mobile. |
@@ -283,3 +284,4 @@ The title is the conclusion. Read a record only when you change what it decided.
 - `0042` A livelier sea: baked small waves, foam that stays, lamps, boats (1k tokens)
 - `0043` The stall a minute in: Safari recompiles the game; nothing shipped against it (1k tokens)
 - `0044` Contact shading from the depth we already have, glow without haze (1k tokens)
+- `0045` A glow that does not blink under temporal smoothing (1k tokens)

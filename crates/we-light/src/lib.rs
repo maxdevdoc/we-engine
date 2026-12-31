@@ -24,6 +24,7 @@ use bevy::prelude::*;
 pub mod bake;
 pub mod contact;
 pub mod film;
+pub mod glow;
 pub mod fog;
 pub mod mirror;
 pub mod chop;
@@ -35,6 +36,7 @@ pub mod wet;
 
 pub use contact::{ContactPass, ContactPlugin, ContactShade};
 pub use film::{Film, FilmPlugin};
+pub use glow::{Glow, GlowPlugin};
 pub use wet::{Wet, WetPlugin};
 pub use fog::{NightFog, NightFogPlugin};
 pub use mirror::{PlanarMirror, PlanarMirrorPlugin, MIRROR_LAYER};
