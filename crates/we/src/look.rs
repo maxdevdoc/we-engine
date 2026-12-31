@@ -7,7 +7,7 @@ use bevy::core_pipeline::schedule::Core3d;
 use bevy::post_process::bloom::{Bloom, BloomCompositeMode, BloomPrefilter};
 use bevy::prelude::*;
 use bevy::render::RenderApp;
-use we_light::{ContactPass, ContactShade, Film};
+use we_light::{ContactPass, ContactShade, Film, Glow};
 use we_quality::plugin::{QualityGovernor, QualityKnobs};
 use we_quality::FogQuality;
 
@@ -166,7 +166,7 @@ impl Look {
 }
 
 pub(crate) fn plugin(app: &mut App) {
-    app.add_plugins((we_light::FilmPlugin, we_light::ContactPlugin))
+    app.add_plugins((we_light::FilmPlugin, we_light::ContactPlugin, we_light::GlowPlugin))
         .add_systems(PreStartup, override_look)
         .add_systems(PostUpdate, (apply, contact));
     if let Some(ra) = app.get_sub_app_mut(RenderApp) {
@@ -216,7 +216,7 @@ fn apply(
     let Some(look) = look else {
         for (e, film) in &cams {
             if film {
-                commands.entity(e).remove::<(Film, Bloom, Hdr)>().insert(Tonemapping::default());
+                commands.entity(e).remove::<(Film, Glow, Hdr)>().insert(Tonemapping::default());
             }
         }
         return;
@@ -226,7 +226,7 @@ fn apply(
         if film && !look.is_changed() {
             continue;
         }
-        commands.entity(e).insert((Hdr, Tonemapping::None, look.film.clone(), look.tuned(&cfg).bloom(phone)));
+        commands.entity(e).insert((Hdr, Tonemapping::None, look.film.clone(), Glow(look.tuned(&cfg).bloom(phone))));
     }
 }
 
